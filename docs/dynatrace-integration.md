@@ -275,6 +275,27 @@ ag_memory_limit: "2Gi"
 
 The keys and their defaults are listed in the [Functions reference](functions.md#dynakube-configuration). The DynaKube name and `hostGroup` are `<repo without "enablement-">-<session id>`, cut to fit the operator's name limit; the session id is `DT_HOSTGROUP` (set by Orbital per learner) and always survives whole, which is what lets a DQL filter `endsWith(k8s.cluster.name, "<session id>")` isolate one learner.
 
+### Extensions: SQL databases
+
+With Operator 1.11.1 (DynaKube `v1beta6`), `spec.extensions` has a single field, `databases`.
+Each entry starts one SQL Extension Executor next to the Extension Execution Controller (EEC), and
+both send through the in-cluster ActiveGate. You don't need an extra ActiveGate.
+
+```yaml title=".devcontainer/yaml/dynakube-config.yaml"
+extensions_databases: "mepg"        # comma-separated ids, each <= 8 chars: a-z 0-9 and inner '-'
+```
+
+`generateDynakube` writes `spec.extensions.databases` and the `templates.sqlExtensionExecutor`
+image, turns `extensions` on, and caps the DynaKube name at 31 characters. An id the CRD would
+reject (too long, upper case, `_`) stops generation with an error instead of producing a
+DynaKube the API server refuses. The database's monitoring configuration (scope `kubernetes`,
+`executorId` = the id) is created in Dynatrace separately, not by the framework.
+
+`extensions: true` alone writes `extensions: {}`. The API server accepts it, but Operator 1.11.1
+starts no EEC for it, and the generator warns. Framework <= 1.26.x wrote
+`extensions: {prometheus: {}}`, which `v1beta6` rejects
+(`strict decoding error: unknown field "spec.extensions.prometheus"`).
+
 ### Code modules via image volumes (opt-in)
 
 By default the Operator delivers OneAgent code modules through its **CSI driver**. Dynatrace now

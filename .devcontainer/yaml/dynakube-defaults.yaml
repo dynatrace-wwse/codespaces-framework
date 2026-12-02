@@ -31,6 +31,15 @@ kspm: false
 log_monitoring: true
 telemetry_ingest: true
 extensions: false
+# SQL Extension Executor groups (Operator >= 1.8, DynaKube v1beta6): comma-separated ids, e.g.
+# "mepg" or "pg1,mysql1". Each id must be <= 8 chars of a-z 0-9 and inner '-' (CRD rule).
+# Setting any id turns extensions on. Operator 1.11.1 runs the Extension Execution Controller
+# only for databases: `extensions: true` alone writes `extensions: {}`, which deploys nothing.
+extensions_databases: ""
+sql_executor_cpu_request: "50m"
+sql_executor_memory_request: "256Mi"
+sql_executor_cpu_limit: "500m"
+sql_executor_memory_limit: "512Mi"
 sensitive_data: true
 
 # ActiveGate capabilities (toggle independently, any mode)
@@ -58,4 +67,5 @@ ecr_pin_k8s_node_config_collector: "1.6.3"
 ecr_pin_logmodule: "1.349.109.20261102-164952"
 ecr_pin_eec: "1.349.109.20261102-164952"
 ecr_pin_otel_collector: "0.60.0"
+ecr_pin_sql_extension_executor: "1.349.131.20261130-123803"
 ecr_pin_codemodules: "1.347.62.20261019-084101"
