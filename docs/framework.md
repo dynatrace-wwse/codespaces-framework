@@ -187,6 +187,15 @@ On k3d the controller runs with `use-forwarded-headers: "true"` (`.devcontainer/
 !!! note "The app's identity moves from the sslip host to the public host (intended)"
     With this, an app behind Orbital sees `Host` = its public window host (`todoapp--<job>.<orbital-host>`), no longer `todoapp.<worker-ip>.sslip.io`. That is deliberate: the per-seat RUM frontend rule already matches the public host, and nothing should key on the sslip name. It also reaches apps that read `Host` themselves (allowed-host lists, CSRF origin checks, OAuth `redirect_uri`): they now see the public host they are actually served on. Prove it with `bash .devcontainer/test/integration_forwarded_host.sh`.
 
+!!! warning "Shared box: `registerApp` warns when Orbital cannot reach the app"
+    On a workshop's shared machine (`ORBITAL_SHARED_ROLE=shared`, exactly) Orbital opens every app through the box's port 80, with the app's sslip host as `Host`. There `registerApp` prints a warning, and still registers the app, when:
+
+    - no ingress controller holds the cluster's LoadBalancer address (`ingress-nginx/ingress-nginx-controller` has no IP: `installIngressController` never ran, or an app's own LoadBalancer Service took the port first);
+    - `K3D_LB_HTTP_PORT` is not `80`, so something else must route the host's :80;
+    - the `<app>-ingress` it just wrote no longer carries the sslip host (a chart owns that name).
+
+    These are the three causes of "could not connect to app" on a shared box (ENH-163 F10). Warnings only: the function never fails, and nothing is checked anywhere else.
+
 #### How each environment reaches the app
 
 === "VS Code / Local container"
