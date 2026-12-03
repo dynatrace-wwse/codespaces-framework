@@ -512,7 +512,7 @@ already started after the annotation, so a training's check can run straight aft
 |---|---|---|
 | `loadDynakubeConfig` | `loadDynakubeConfig` | Loads `DK_*` variables from `dynakube-defaults.yaml`, then overlays `dynakube-config.yaml` |
 | `generateDynakube` | `generateDynakube [mode]` | Generates `.devcontainer/yaml/gen/dynakube.yaml` from config and current credentials. Writes a temp file in `gen/` and renames it into place, so a reader or a second generation never sees a partial file |
-| `verifyDynakube` | `verifyDynakube [file] [mode]` | Checks a generated DynaKube before it is applied: it parses (duplicate keys fail), one DynaKube with the configured apiVersion, name/namespace/`apiUrl` set, the token Secret it names is in the file, the `oneAgent` section matches the mode, and `logMonitoring` / `telemetryIngest` / `extensions` / `kspm` are present exactly when the config asks for them. Non-zero with one line per problem. `deployDynatrace` runs it before `kubectl apply` and refuses a failing file; integration tests call it too |
+| `verifyDynakube` | `verifyDynakube [file] [mode]` | Checks a generated DynaKube before it is applied: it parses (duplicate keys fail), one DynaKube with the configured apiVersion, name/namespace/`apiUrl` set, the token Secret it names is in the file, the `oneAgent` section matches the mode, and `logMonitoring` / `telemetryIngest` / `extensions` / `kspm` are present exactly when the config asks for them; `spec.extensions` holds only `databases` (valid ids, with the `sqlExtensionExecutor` template). Non-zero with one line per problem. `deployDynatrace` runs it before `kubectl apply` and refuses a failing file; integration tests call it too |
 | `_parseDynakubeYaml` | `_parseDynakubeYaml <file>` | Internal: parses a flat YAML file into `DK_*` exported variables |
 | `getLatestEcrTag` | `getLatestEcrTag <repo>` | Prints ONLY the newest version tag from the ECR public gallery for a DT image on stdout (diagnostics on stderr). On an ECR miss it prints the `ecr_pin_<image>` pin from `dynakube-defaults.yaml`; with no pin it returns 1 and prints nothing. `generateDynakube` refuses (returns 1, no manifest) on any tag that is not a version (BUG-204) |
 
@@ -530,12 +530,17 @@ Config keys (set in `dynakube-config.yaml` or `dynakube-defaults.yaml`) map to `
 | `sensitive_data` | `DK_SENSITIVE_DATA` | `true` |
 | `kspm` | `DK_KSPM` | `false` |
 | `extensions` | `DK_EXTENSIONS` | `false` |
+| `extensions_databases` | `DK_EXTENSIONS_DATABASES` | empty. Comma-separated SQL Extension Executor ids (each ≤ 8 chars, `a-z 0-9`, inner `-`); writes `spec.extensions.databases` + `templates.sqlExtensionExecutor` and turns `extensions` on. See [Extensions](dynatrace-integration.md#extensions-sql-databases) |
+| `sql_executor_cpu_request` / `sql_executor_cpu_limit` | `DK_SQL_EXECUTOR_CPU_*` | `50m` / `500m` |
+| `sql_executor_memory_request` / `sql_executor_memory_limit` | `DK_SQL_EXECUTOR_MEMORY_*` | `256Mi` / `512Mi` |
 | `routing` | `DK_ROUTING` | `true` |
 | `debugging` | `DK_DEBUGGING` | `false` |
 | `dynatrace_api` | `DK_DYNATRACE_API` | `false` |
 | `ag_replicas` | `DK_AG_REPLICAS` | `1` |
 | `ag_cpu_request` / `ag_cpu_limit` | `DK_AG_CPU_*` | `100m` / `500m` |
 | `ag_memory_request` / `ag_memory_limit` | `DK_AG_MEMORY_*` | `512Mi` / `1Gi` |
+
+A `DK_*` variable you export yourself wins over both files (`DK_EXTENSIONS=true generateDynakube` works); a value the loader set on an earlier call is reloaded, so an edited `dynakube-config.yaml` still takes effect.
 
 The authoritative values are [`dynakube-defaults.yaml`](https://github.com/dynatrace-wwse/codespaces-framework/blob/main/.devcontainer/yaml/dynakube-defaults.yaml) — this table mirrors it. How to override them per repo: [DynaKube configuration](dynatrace-integration.md#dynakube-configuration-defaults-and-repo-override).
 

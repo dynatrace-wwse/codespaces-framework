@@ -3871,14 +3871,28 @@ loadDynakubeConfig() {
 
 _parseDynakubeYaml() {
   # Parses a flat YAML file into DK_* exported variables.
+  # A DK_* variable the CALLER set (exported before, or changed since, the last load) wins
+  # over both files: `DK_EXTENSIONS=true generateDynakube` used to be silently reset by
+  # the defaults' `extensions: false`, because generateDynakube reloads the config itself.
+  # _DKL_<NAME> remembers the value this loader last wrote, which tells a caller's value
+  # apart from one the loader set on an earlier call (that one is still reloaded, so an
+  # edited dynakube-config.yaml takes effect on the next generateDynakube).
   local file="$1"
+  local key value var_name cur_val loaded_val
   while IFS=': ' read -r key value; do
     [[ "$key" =~ ^#.*$ || -z "$key" ]] && continue
     # Remove quotes and leading spaces
     value=$(echo "$value" | sed 's/^["'\'']*//;s/["'\'']*$//' | xargs)
     [[ -z "$value" ]] && continue
-    local var_name="DK_$(echo "$key" | tr '[:lower:]' '[:upper:]')"
-    eval "export $var_name=\"$value\""
+    var_name="DK_$(echo "$key" | tr '[:lower:]' '[:upper:]')"
+    [[ "$var_name" =~ ^DK_[A-Z0-9_]+$ ]] || continue
+    eval "cur_val=\"\${$var_name-__dk_unset__}\""
+    eval "loaded_val=\"\${_DKL_$var_name-__dk_unset__}\""
+    if [[ -n "$cur_val" && "$cur_val" != "__dk_unset__" && "$cur_val" != "$loaded_val" ]]; then
+      continue   # set by the caller: keep it
+    fi
+    eval "export $var_name=\"\$value\""
+    eval "_DKL_$var_name=\"\$value\""
   done < "$file"
 }
 
@@ -3948,6 +3962,24 @@ generateDynakube() {
   # Load config
   loadDynakubeConfig
 
+  # SQL Extension Executor groups (extensions_databases: "id1,id2"). Each id becomes one
+  # spec.extensions.databases[] entry; the v1beta6 CRD allows at most 8 bytes of
+  # ^[a-z0-9]+(-[a-z0-9]+)*$ and rejects the whole DynaKube otherwise. Databases need the
+  # EEC, so they switch extensions on (and the 31-char name cap with it).
+  local db_ids=() db_id
+  local extensions="${DK_EXTENSIONS:-false}"
+  if [[ -n "${DK_EXTENSIONS_DATABASES:-}" ]]; then
+    local _db_raw="${DK_EXTENSIONS_DATABASES//,/ }"
+    for db_id in $(echo "$_db_raw"); do
+      if [[ ! "$db_id" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ || ${#db_id} -gt 8 ]]; then
+        printError "extensions_databases: '$db_id' is not a valid DynaKube database id (max 8 chars, lowercase a-z 0-9 and inner '-') — Dynakube NOT generated"
+        return 1
+      fi
+      db_ids+=("$db_id")
+    done
+    extensions=true
+  fi
+
   local mode="${mode_override:-${DK_MODE:-apponly}}"
   local api_version="${DK_DYNAKUBE_API_VERSION:-v1beta6}"
   # Kubernetes resource names must be lowercase RFC-1123. Repo names can be
@@ -3968,7 +4000,7 @@ generateDynakube() {
   local name_cap=38
   [[ "${DK_TELEMETRY_INGEST:-false}" == "true" && name_cap -gt 37 ]] && name_cap=37
   [[ "${DK_KSPM:-false}" == "true" && name_cap -gt 35 ]] && name_cap=35
-  [[ "${DK_EXTENSIONS:-false}" == "true" && name_cap -gt 31 ]] && name_cap=31
+  [[ "$extensions" == "true" && name_cap -gt 31 ]] && name_cap=31
   if [[ -n "$session_id" ]]; then
     # The session id MUST survive whole: every lab filters Grail with
     # `endsWith(k8s.cluster.name, "{{DT_SESSION_ID}}")`, so a truncated tail
@@ -4029,7 +4061,6 @@ generateDynakube() {
   local kspm="${DK_KSPM:-false}"
   local log_mon="${DK_LOG_MONITORING:-true}"
   local telemetry="${DK_TELEMETRY_INGEST:-false}"
-  local extensions="${DK_EXTENSIONS:-false}"
   local sensitive="${DK_SENSITIVE_DATA:-false}"
 
   # AG capability flags from config (independent of mode)
@@ -4262,6 +4293,19 @@ AOEOF
     printInfo "Extension Execution Controller: ${eec_tag}"
   fi
 
+  if [[ ${#db_ids[@]} -gt 0 ]]; then
+    # The webhook refuses spec.extensions.databases without this template.
+    local sqlexec_tag
+    sqlexec_tag=$(_ecrTagOrFail "dynatrace-sql-extension-executor") || { rm -f "$out_file"; return 1; }
+    has_templates=true
+    templates_block="${templates_block}
+    sqlExtensionExecutor:
+      imageRef:
+        repository: public.ecr.aws/dynatrace/dynatrace-sql-extension-executor
+        tag: \"${sqlexec_tag}\""
+    printInfo "SQL Extension Executor: ${sqlexec_tag} (databases: ${db_ids[*]})"
+  fi
+
   if [[ "$telemetry" == "true" || "$extensions" == "true" ]]; then
     local otelcol_tag
     otelcol_tag=$(_ecrTagOrFail "dynatrace-otel-collector") || { rm -f "$out_file"; return 1; }
@@ -4293,9 +4337,31 @@ AOEOF
 TELEOF
   fi
 
+  # v1beta6 spec.extensions has ONE field, databases; `prometheus: {}` is not a field and
+  # kubectl's strict decoding rejects the whole DynaKube (BUG-270). Operator 1.11.1 starts
+  # the EEC and the SQL Extension Executor only for databases: an empty mapping is accepted
+  # and deploys nothing (verified on k3d + Operator 1.11.1, 2026-12-02), so say so.
   if [[ "$extensions" == "true" ]]; then
-    echo "  extensions:" >> "$out_file"
-    echo "    prometheus: {}" >> "$out_file"
+    if [[ ${#db_ids[@]} -gt 0 ]]; then
+      echo "  extensions:" >> "$out_file"
+      echo "    databases:" >> "$out_file"
+      for db_id in "${db_ids[@]}"; do
+        cat >> "$out_file" <<DBEOF
+      - id: ${db_id}
+        replicas: 1
+        resources:
+          requests:
+            cpu: ${DK_SQL_EXECUTOR_CPU_REQUEST:-50m}
+            memory: ${DK_SQL_EXECUTOR_MEMORY_REQUEST:-256Mi}
+          limits:
+            cpu: ${DK_SQL_EXECUTOR_CPU_LIMIT:-500m}
+            memory: ${DK_SQL_EXECUTOR_MEMORY_LIMIT:-512Mi}
+DBEOF
+      done
+    else
+      printWarn "extensions: true without extensions_databases — DynaKube ${api_version} has no Prometheus extensions field; the Operator starts no Extension Execution Controller for 'extensions: {}'. Set extensions_databases to run SQL extensions."
+      echo "  extensions: {}" >> "$out_file"
+    fi
   fi
 
   if [[ "$kspm" == "true" ]]; then
@@ -4492,6 +4558,27 @@ tpl = spec.get("templates") or {}
 def image_ref(name):
     ref = (tpl.get(name) or {}).get("imageRef") or {}
     return bool(ref.get("repository")) and bool(ref.get("tag"))
+ext = spec.get("extensions")
+if "extensions" in spec:
+    # v1beta6: spec.extensions is a mapping whose only field is databases (BUG-270).
+    if not isinstance(ext, dict):
+        p.append("spec.extensions is %r, expected a mapping ({} or databases)" % (ext,))
+    else:
+        extra = sorted(k for k in ext if k != "databases")
+        if extra:
+            p.append("spec.extensions has field(s) %s that DynaKube %s does not know" % (", ".join(extra), api_version))
+        if "databases" in ext:
+            dbs = ext.get("databases")
+            if not isinstance(dbs, list) or not dbs:
+                p.append("spec.extensions.databases must be a non-empty list")
+            else:
+                import re
+                for d in dbs:
+                    i = str((d or {}).get("id") or "")
+                    if not re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", i) or len(i.encode()) > 8:
+                        p.append("spec.extensions.databases id %r is invalid (max 8 bytes, a-z 0-9 inner -)" % i)
+            if not image_ref("sqlExtensionExecutor"):
+                p.append("spec.templates.sqlExtensionExecutor.imageRef (repository + tag) is not set")
 for key, wanted, tname in (("logMonitoring", log_mon == "true", "logMonitoring"),
                            ("telemetryIngest", telemetry == "true", "otelCollector"),
                            ("extensions", extensions == "true", "extensionExecutionController"),
@@ -4505,7 +4592,7 @@ for key, wanted, tname in (("logMonitoring", log_mon == "true", "logMonitoring")
         p.append("spec.templates.%s.imageRef (repository + tag) is not set" % tname)
 print("\n".join(p))
 ' "$mode" "${DK_DYNAKUBE_API_VERSION:-v1beta6}" "${DK_LOG_MONITORING:-true}" \
-    "${DK_TELEMETRY_INGEST:-false}" "${DK_EXTENSIONS:-false}" "${DK_KSPM:-false}" 2>&1)" \
+    "${DK_TELEMETRY_INGEST:-false}" "$( [[ -n "${DK_EXTENSIONS_DATABASES:-}" ]] && echo true || echo "${DK_EXTENSIONS:-false}")" "${DK_KSPM:-false}" 2>&1)" \
     || problems="${problems:-the check itself failed to run}"
 
   if [[ -n "$problems" ]]; then

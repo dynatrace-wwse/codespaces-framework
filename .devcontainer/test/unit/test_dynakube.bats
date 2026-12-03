@@ -966,3 +966,193 @@ CFG
   run grep -c 'install dynatrace-operator .*--set csidriver.enabled=false' "$TEST_DIR/helm.log"
   [ "$output" = "1" ]
 }
+
+# ============================================================
+# BUG-270: extensions on DynaKube v1beta6 (Operator 1.11.1)
+# ============================================================
+# The v1beta6 CRD's spec.extensions has exactly one field, `databases`
+# ([]{id <= 8 bytes ^[a-z0-9]+(-[a-z0-9]+)*$, ...}, minItems 1). `prometheus: {}`
+# is rejected by strict decoding; databases without templates.sqlExtensionExecutor
+# are refused by the webhook.
+
+_dk_doc() { awk '/^kind: DynaKube/{f=1} f' "$FAKE_REPO/.devcontainer/yaml/gen/dynakube.yaml"; }
+
+@test "BUG-270 generateDynakube: extensions: true writes 'extensions: {}', never prometheus" {
+  source_functions
+  _ecr_hit
+  printf 'extensions: true\n' > "$FAKE_REPO/.devcontainer/yaml/dynakube-config.yaml"
+
+  generateDynakube apponly
+
+  run _dk_doc
+  [[ "$output" == *$'\n  extensions: {}'* ]]
+  [[ "$output" != *"prometheus"* ]]
+  [[ "$output" == *"extensionExecutionController:"* ]]
+  [[ "$output" != *"sqlExtensionExecutor"* ]]
+  run verifyDynakube
+  [ "$status" -eq 0 ]
+  # Operator 1.11.1 deploys no EEC for an empty mapping: the generator must say so
+  run generateDynakube apponly
+  [[ "$output" == *"without extensions_databases"* ]]
+}
+
+@test "BUG-270 generateDynakube: extensions_databases writes databases + the sqlExtensionExecutor template" {
+  source_functions
+  _ecr_hit
+  printf 'extensions_databases: "mepg,pg-2"\n' > "$FAKE_REPO/.devcontainer/yaml/dynakube-config.yaml"
+
+  generateDynakube apponly
+
+  run _dk_doc
+  [[ "$output" == *$'  extensions:\n    databases:\n      - id: mepg\n        replicas: 1\n'* ]]
+  [[ "$output" == *$'      - id: pg-2\n'* ]]
+  [[ "$output" == *$'    sqlExtensionExecutor:\n      imageRef:\n        repository: public.ecr.aws/dynatrace/dynatrace-sql-extension-executor\n        tag: "1.10.0"'* ]]
+  [[ "$output" == *"extensionExecutionController:"* ]]
+  [[ "$output" == *"memory: 256Mi"* && "$output" == *"memory: 512Mi"* ]]
+  [[ "$output" != *"prometheus"* ]]
+  # databases imply extensions -> the 31-char name cap
+  name_line=$(grep -m1 '^  name: ' "$FAKE_REPO/.devcontainer/yaml/gen/dynakube.yaml")
+  name="${name_line#  name: }"
+  [ "${#name}" -le 31 ]
+  run verifyDynakube
+  [ "$status" -eq 0 ]
+}
+
+@test "BUG-270 generateDynakube: an invalid database id is refused, nothing written" {
+  source_functions
+  _ecr_hit
+  for bad in mepostgres Me_PG -pg pg- pg_1 123456789; do
+    rm -f "$FAKE_REPO/.devcontainer/yaml/gen/dynakube.yaml"
+    printf 'extensions_databases: "%s"\n' "$bad" > "$FAKE_REPO/.devcontainer/yaml/dynakube-config.yaml"
+    run generateDynakube apponly
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"not a valid DynaKube database id"* ]]
+    [ ! -e "$FAKE_REPO/.devcontainer/yaml/gen/dynakube.yaml" ]
+  done
+  # 8 bytes exactly is fine
+  printf 'extensions_databases: "abcdefgh"\n' > "$FAKE_REPO/.devcontainer/yaml/dynakube-config.yaml"
+  run generateDynakube apponly
+  [ "$status" -eq 0 ]
+}
+
+@test "BUG-270 generateDynakube: an exported DK_EXTENSIONS survives the defaults reload" {
+  source_functions
+  _ecr_hit
+  rm -f "$FAKE_REPO/.devcontainer/yaml/dynakube-config.yaml"
+  export DK_EXTENSIONS=true
+
+  generateDynakube apponly
+
+  [ "$DK_EXTENSIONS" = "true" ]
+  run _dk_doc
+  [[ "$output" == *"  extensions: {}"* ]]
+}
+
+@test "BUG-270 generateDynakube: an exported DK_EXTENSIONS_DATABASES is honoured" {
+  source_functions
+  _ecr_hit
+  export DK_EXTENSIONS_DATABASES=mepg
+
+  generateDynakube apponly
+
+  run _dk_doc
+  [[ "$output" == *"      - id: mepg"* ]]
+  [[ "$output" == *"sqlExtensionExecutor:"* ]]
+}
+
+@test "BUG-270 loadDynakubeConfig: an edited repo config still takes effect on the next load" {
+  source_functions
+  printf 'extensions: true\nmode: cloudnative\n' > "$FAKE_REPO/.devcontainer/yaml/dynakube-config.yaml"
+  loadDynakubeConfig >/dev/null
+  [ "$DK_EXTENSIONS" = "true" ]
+  [ "$DK_MODE" = "cloudnative" ]
+  printf 'mode: apponly\n' > "$FAKE_REPO/.devcontainer/yaml/dynakube-config.yaml"
+  loadDynakubeConfig >/dev/null
+  # back to the defaults' value: the loader set it, not the caller
+  [ "$DK_EXTENSIONS" = "false" ]
+  [ "$DK_MODE" = "apponly" ]
+  # a value the caller sets after a load wins over both files
+  export DK_MODE=k8s-only
+  loadDynakubeConfig >/dev/null
+  [ "$DK_MODE" = "k8s-only" ]
+}
+
+@test "BUG-270 generateDynakube: extensions off writes no extensions block and no SQL template" {
+  source_functions
+  _ecr_hit
+  for mode in k8s-only apponly cloudnative; do
+    generateDynakube "$mode"
+    run _dk_doc
+    [[ "$output" != *"extensions"* ]]
+    [[ "$output" != *"sqlExtensionExecutor"* ]]
+    [[ "$output" != *"extensionExecutionController"* ]]
+  done
+}
+
+_verify_dk_with_ext() {
+  # $1: the spec.extensions block (2-space indented), $2: extra template lines
+  cat > "$FAKE_REPO/.devcontainer/yaml/gen/dynakube.yaml" <<YEOF
+# Regenerate with: generateDynakube apponly
+apiVersion: v1
+kind: Secret
+metadata:
+  name: dk
+  namespace: dynatrace
+data:
+  apiToken: eA==
+---
+apiVersion: dynatrace.com/v1beta6
+kind: DynaKube
+metadata:
+  name: dk
+  namespace: dynatrace
+spec:
+  apiUrl: https://abc123.live.dynatrace.com/api
+  tokens: dk
+  activeGate:
+    capabilities:
+      - kubernetes-monitoring
+  oneAgent:
+    applicationMonitoring: {}
+  templates:
+    logMonitoring:
+      imageRef: {repository: r, tag: "1"}
+    otelCollector:
+      imageRef: {repository: r, tag: "1"}
+    extensionExecutionController:
+      imageRef: {repository: r, tag: "1"}
+$2
+  logMonitoring: {}
+  telemetryIngest:
+    protocols: [otlp]
+$1
+YEOF
+}
+
+@test "BUG-270 verifyDynakube: rejects the shapes Operator 1.11.1 rejects" {
+  source_functions
+  printf 'extensions: true\n' > "$FAKE_REPO/.devcontainer/yaml/dynakube-config.yaml"
+
+  _verify_dk_with_ext $'  extensions:\n    prometheus: {}'
+  run verifyDynakube
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"spec.extensions has field(s) prometheus"* ]]
+
+  _verify_dk_with_ext $'  extensions:\n    databases:\n      - id: mepg'
+  run verifyDynakube
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"sqlExtensionExecutor.imageRef"* ]]
+
+  _verify_dk_with_ext $'  extensions:\n    databases:\n      - id: mepostgres' $'    sqlExtensionExecutor:\n      imageRef: {repository: r, tag: "1"}'
+  run verifyDynakube
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"'mepostgres' is invalid"* ]]
+
+  _verify_dk_with_ext $'  extensions:\n    databases:\n      - id: mepg' $'    sqlExtensionExecutor:\n      imageRef: {repository: r, tag: "1"}'
+  run verifyDynakube
+  [ "$status" -eq 0 ]
+
+  _verify_dk_with_ext '  extensions: {}'
+  run verifyDynakube
+  [ "$status" -eq 0 ]
+}
