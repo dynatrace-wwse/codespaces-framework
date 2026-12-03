@@ -20,6 +20,21 @@ repos:
     primary_tag: dtwiz
     duration: "20m"
 
+  - name: enablement-otel-at-scale
+    repo: dynatrace-wwse/enablement-otel-at-scale
+    status: active
+    # PRIVATE repo: kept off the public Hub (its link would 404 for visitors).
+    # Delivered through the Enablement app / Orbital catalog instead.
+    listed: false
+    # Proven end-to-end on amd64 only (staging E2E, 2026-12-03).
+    arch: amd64
+    maintainer: "@henrikrexed, @shinojosa"
+    description: "OpenTelemetry at Scale — instrument a casino app end to end, then run the OTel Collector like production: GitOps with Gitea + Argo CD, Weaver semantic conventions, high cardinality, PII redaction, cost attribution, head/tail sampling and collector sizing, with an AI coding agent (OpenCode) in the loop."
+    tags: [opentelemetry, kubernetes, enablement-app]
+    title: "OpenTelemetry at Scale"
+    primary_tag: opentelemetry
+    duration: "3h"
+
   - name: enablement-kubernetes-opentelemetry
     repo: dynatrace-wwse/enablement-kubernetes-opentelemetry
     status: active
