@@ -111,6 +111,9 @@ case "$args" in
   *"get endpoints kubernetes"*"addresses"*) printf 10.0.0.5; exit 0 ;;
   *"get endpoints kubernetes"*"ports"*) printf 6443; exit 0 ;;
   *"delete namespace"*) [ -n "${STUB_DELETE_FAIL:-}" ] && exit 1; exit 0 ;;
+  # the fence proof: a fenced pod's connect to the node's kubelet port.
+  # Closed (rc 1) unless the test says the cluster does not enforce policy.
+  *"exec gitlab-fence-proof"*"nc -z"*) [ -n "${STUB_FENCE_OPEN:-}" ] && exit 0; exit 1 ;;
   *"gitlab-rails runner"*)
     echo "some rails warning"; echo; echo "GLPAT_SENTINEL_PLACEHOLDER"; exit 0 ;;
   *"exec -i deploy/gitlab"*"runners/verify"*)
@@ -846,4 +849,40 @@ s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(5); time.sleep(100000)' "$CODE
   [[ "$output" != *"parse error"* ]]
   [[ "$output" == *"gitlabSeedRepo: function"* ]]
   [[ "$output" == *"checkCodeServerRunning: function"* ]]
+}
+
+@test "deployGitlab: proves the CI egress fence once, with the job label, against the node's kubelet port" {
+  source_functions
+  run deployGitlab
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"CI egress fence enforced"* ]]
+  grep -q "run gitlab-fence-proof .*--labels=enablement-framework/ci-job=true" "$ARGS_LOG"
+  grep -q "exec gitlab-fence-proof -c gitlab-fence-proof -- nc -z -w 1 10.0.0.5 10250" "$ARGS_LOG"
+  grep -q "delete pod gitlab-fence-proof" "$ARGS_LOG"
+}
+
+@test "deployGitlab: an unenforced fence fails the deploy and names k3s' aborted policy sync (brief 334)" {
+  source_functions
+  cat > "$BIN/docker" <<'EOF'
+#!/bin/bash
+echo "docker $*" >> "$ARGS_LOG"
+[ "$1" = logs ] && echo 'E1204 19:23:47 network_policy_controller.go:334] Aborting sync. Failed to run iptables-restore: failed to call iptables-restore: exit status 1 (sendmsg() failed: Message too large'
+exit 0
+EOF
+  chmod +x "$BIN/docker"
+  STUB_FENCE_OPEN=1 GITLAB_FENCE_PROOF_TRIES=2 GITLAB_FENCE_PROOF_INTERVAL=0 run deployGitlab
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"CI egress fence NOT enforced"* ]]
+  [[ "$output" == *"Aborting sync"* ]]
+  [[ "$output" == *"net.core.wmem_max"* ]]
+  [[ "$output" != *"URL:  http"* ]]   # the success banner (URL line) never printed
+  grep -q "docker logs --since 10m k3d-enablement-server-0" "$ARGS_LOG"
+  grep -q "delete pod gitlab-fence-proof" "$ARGS_LOG"     # never left running
+}
+
+@test "deployGitlab: GITLAB_CI_FENCE=0 skips the fence proof together with the gate" {
+  source_functions
+  STUB_FENCE_OPEN=1 GITLAB_CI_FENCE=0 run deployGitlab
+  [ "$status" -eq 0 ]
+  ! grep -q "gitlab-fence-proof" "$ARGS_LOG" || false
 }

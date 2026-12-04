@@ -6212,6 +6212,56 @@ RUNNEREOF
   printInfo "GitLab Runner ready"
 }
 
+_gitlabProveFence() {
+  # Proves the CI egress fence on THIS cluster, once, after everything GitLab
+  # adds is running: a pod with the CI job label must stop reaching the node's
+  # kubelet port, as the runner's wait-for-egress-fence gate requires. Without
+  # this a cluster that does not enforce the policy surfaces only later, as
+  # every pipeline job failing with "pod status is failed".
+  #
+  # The known way to fail (2026-12-04, brief 334): k3s' NetworkPolicy
+  # controller writes the whole ruleset in one netlink batch; on a host whose
+  # net.core.wmem_max is the 212992 default, every sync aborts once the ruleset
+  # passes ~84 KB ("Aborting sync ... sendmsg() failed: Message too large") and
+  # new pods get no policy at all. The node's own log says so; it is named here.
+  # GITLAB_CI_FENCE=0 skips the proof together with the gate.
+  [ "${GITLAB_CI_FENCE:-1}" = "0" ] && return 0
+  local ns ep ip pod=gitlab-fence-proof i aborts node
+  ns=$(_gitlabNs)
+  ep=$(_gitlabApiEndpoint) || { printWarn "Could not find the node address — egress fence not proven"; return 0; }
+  ip=${ep% *}
+  kubectl -n "$ns" delete pod "$pod" --ignore-not-found --wait=true >/dev/null 2>&1
+  if ! kubectl -n "$ns" run "$pod" --image=alpine:3.20 --restart=Never \
+        --labels=enablement-framework/ci-job=true -- sleep 300 >/dev/null 2>&1 \
+     || ! kubectl -n "$ns" wait --for=condition=Ready "pod/$pod" \
+        --timeout="${GITLAB_FENCE_PROOF_TIMEOUT:-120}s" >/dev/null 2>&1; then
+    kubectl -n "$ns" delete pod "$pod" --ignore-not-found --wait=false >/dev/null 2>&1
+    printError "Could not start the egress-fence probe pod in namespace $ns"
+    return 1
+  fi
+  for i in $(seq 1 "${GITLAB_FENCE_PROOF_TRIES:-30}"); do
+    if ! kubectl -n "$ns" exec "$pod" -c "$pod" -- nc -z -w 1 "$ip" 10250 >/dev/null 2>&1; then
+      kubectl -n "$ns" delete pod "$pod" --ignore-not-found --wait=false >/dev/null 2>&1
+      printInfo "CI egress fence enforced (a fenced pod cannot reach $ip:10250)"
+      return 0
+    fi
+    sleep "${GITLAB_FENCE_PROOF_INTERVAL:-2}"
+  done
+  kubectl -n "$ns" delete pod "$pod" --ignore-not-found --wait=false >/dev/null 2>&1
+  printError "CI egress fence NOT enforced: a pod under NetworkPolicy $ns/ci-job-egress still reaches $ip:10250"
+  printError "Every GitLab CI job will refuse to run (wait-for-egress-fence)."
+  node="k3d-${K3D_CLUSTER_NAME:-enablement}-server-0"
+  aborts=$(docker logs --since 10m "$node" 2>&1 | grep -c "Aborting sync" || true)
+  if [ "${aborts:-0}" -gt 0 ] 2>/dev/null; then
+    printError "Cause: k3s' NetworkPolicy controller is failing — $aborts \"Aborting sync\" in $node's log, e.g.:"
+    printError "  $(docker logs --since 10m "$node" 2>&1 | grep "Aborting sync" | tail -1 | cut -c1-200)"
+    printError "On the HOST, raise net.core.wmem_max and net.core.rmem_max to 4194304 (docs/gitlab-ide.md)."
+  else
+    printError "No \"Aborting sync\" in $node's log; check that k3s runs its network-policy controller."
+  fi
+  return 1
+}
+
 _isIPv4() {
   printf '%s\n' "$1" | grep -Eqx '((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
 }
@@ -6315,6 +6365,7 @@ deployGitlab() {
   waitForGitlabReady || return 1
   _gitlabEnsureToken || return 1
   _gitlabEnsureRunner || return 1
+  _gitlabProveFence || return 1
 
   printInfoSection "GitLab is ready"
   printInfo "URL:  $url"

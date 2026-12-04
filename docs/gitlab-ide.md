@@ -52,6 +52,30 @@ them with the workspace's apps.
   the node's kubelet port (inside the fenced range) stops answering — typically 2 s. A cluster
   that never enforces NetworkPolicy fails the job after 60 s rather than run it unfenced;
   `GITLAB_CI_FENCE=0` removes the gate.
+* **`deployGitlab` proves the fence before it reports success.** Once GitLab and the Runner run,
+  it starts one pod with the CI job label (`gitlab-fence-proof`) and requires its connection to
+  the node's kubelet port to be refused within ~60 s (`GITLAB_FENCE_PROOF_TRIES` ×
+  `GITLAB_FENCE_PROOF_INTERVAL`). If it still connects, the deploy fails and names the cause from
+  the k3s node's log, instead of every pipeline job failing later with only
+  `prepare environment: waiting for pod running: pod status is failed`.
+* **Known way for the fence to fail: the host's socket buffer cap** (brief 334, 2026-12-04).
+  k3s' NetworkPolicy controller (kube-router) rewrites the node's whole ruleset in one
+  `iptables-restore`, which iptables-nft sends as one netlink batch. That batch is capped by the
+  **host's** `net.core.wmem_max`/`rmem_max`: a nested container's network namespace inherits
+  them and cannot raise them (under Sysbox `sysctl -w` is `Permission denied`). At the Ubuntu
+  default of 212992, once the ruleset passes ~84 KB (a cluster with GitLab, the Runner and a
+  training's apps does), every sync aborts:
+
+  ```
+  network_policy_controller.go:334] Aborting sync. Failed to run iptables-restore:
+    failed to call iptables-restore: exit status 1 (sendmsg() failed: Message too large
+  ```
+
+  From then on every **new** pod runs with no policy at all, not only CI jobs. Pods created
+  earlier keep their rules, so a quick test can pass while the runner's job pods are open. Fix on
+  the host: `net.core.wmem_max = net.core.rmem_max = 4194304` (Orbital workers get it from
+  `ops/worker/host-sysctl.sh`). The line is in `docker logs k3d-<cluster>-server-0` only: k3s'
+  server is not a pod, so Kubernetes log monitoring never sees it.
 
 ### Address
 
