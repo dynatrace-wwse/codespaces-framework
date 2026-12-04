@@ -11,6 +11,16 @@ spec:
       labels:
         app: pricing-service
     spec:
+      # BUG 326: started before the database had loaded and failed its first connection
+      # ("problematic connection string" / "connection refused" on db:1433) on every fresh box.
+      # db only gets endpoints once its readinessProbe sees TradeManagement loaded.
+      initContainers:
+        - name: wait-for-db
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - until nc -z db 1433; do echo "waiting for db:1433"; sleep 2; done
       containers:
       - name: pricing-service
         image: gcr.io/dynatrace-demoability/easytrade/pricing-service:f505fb9

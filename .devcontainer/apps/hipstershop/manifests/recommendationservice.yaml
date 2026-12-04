@@ -44,6 +44,11 @@ spec:
         env:
         - name: PORT
           value: "8080"
+        # The image exports traces unconditionally (DISABLE_TRACING is not read) and falls
+        # back to jaeger-collector.microservices-demo, which does not exist: point it at
+        # trace-sink (trace-sink.yaml) instead of logging an error per batch (BUG 326).
+        - name: JAEGER_SERVICE_ADDR
+          value: "trace-sink:9411"
         - name: PRODUCT_CATALOG_SERVICE_ADDR
           value: "productcatalogservice:3550"
         - name: DISABLE_TRACING

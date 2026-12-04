@@ -1,0 +1,104 @@
+# trace-sink - the receiver hipstershop's legacy tracers export to (BUG 326).
+#
+# The demoability images recommendationservice, emailservice (Python, OpenCensus Zipkin
+# exporter) and currencyservice (Node, OpenCensus Jaeger exporter) start their exporter
+# UNCONDITIONALLY: the code reads JAEGER_SERVICE_ADDR and, when it is unset, falls back to
+# the hardcoded host `jaeger-collector.microservices-demo` (a namespace that never exists
+# here). DISABLE_TRACING is not read by any of the three. Every exported batch therefore
+# logged an error - ~254k ERROR lines over the SRO shared-box runs of 2026-11-20..27,
+# which Davis CoPilot reports as "tracing backend unreachable".
+#
+# There is no switch to turn the exporters off, so they get a real endpoint: this
+# collector accepts Zipkin (HTTP :9411) and Jaeger thrift_binary (UDP :6832) and drops the
+# spans with the `nop` exporter. They are deliberately NOT forwarded to Dynatrace: OneAgent
+# already traces these services end to end, so forwarding would duplicate every request.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  namespace: hipstershop
+  name: trace-sink
+data:
+  config.yaml: |
+    receivers:
+      zipkin:
+        endpoint: 0.0.0.0:9411
+      jaeger:
+        protocols:
+          thrift_binary:
+            endpoint: 0.0.0.0:6832
+    exporters:
+      nop: {}
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+    service:
+      extensions: [health_check]
+      telemetry:
+        metrics:
+          level: none
+      pipelines:
+        traces:
+          receivers: [zipkin, jaeger]
+          exporters: [nop]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  namespace: hipstershop
+  name: trace-sink
+spec:
+  selector:
+    matchLabels:
+      app: trace-sink
+  template:
+    metadata:
+      labels:
+        app: trace-sink
+    spec:
+      containers:
+      - name: otelcol
+        image: otel/opentelemetry-collector:0.114.0
+        args: ["--config=/conf/config.yaml"]
+        ports:
+        - containerPort: 9411
+          protocol: TCP
+        - containerPort: 6832
+          protocol: UDP
+        - containerPort: 13133
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 13133
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+        volumeMounts:
+        - name: conf
+          mountPath: /conf
+      volumes:
+      - name: conf
+        configMap:
+          name: trace-sink
+---
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: hipstershop
+  name: trace-sink
+spec:
+  type: ClusterIP
+  selector:
+    app: trace-sink
+  ports:
+  - name: zipkin
+    port: 9411
+    targetPort: 9411
+    protocol: TCP
+  - name: jaeger-thrift-binary
+    port: 6832
+    targetPort: 6832
+    protocol: UDP
