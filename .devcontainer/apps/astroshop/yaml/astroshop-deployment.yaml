@@ -1398,6 +1398,10 @@ spec:
         env:
         - name: KAFKA_HEAP_OPTS
           value: -Xmx128M
+        # The image's KAFKA_OPTS loads the OTel javaagent, which would try to export this
+        # one-shot CLI's metrics to localhost:4318 and log an ERROR on every build.
+        - name: KAFKA_OPTS
+          value: ""
         image: europe-docker.pkg.dev/dynatrace-demoability/docker/astroshop:af0271f-kafka
         name: create-orders-topic
       serviceAccountName: astroshop

@@ -55,6 +55,8 @@ deployment_doc() {
   deployment_doc "$f" frontend | grep -q 'until nc -z checkout 8080'
   deployment_doc "$f" accounting | grep -q -- '--if-not-exists'
   deployment_doc "$f" accounting | grep -A1 -- '- --topic' | grep -q -- '- orders'
+  # the topic CLI must not load the image's OTel javaagent (it exports to localhost:4318 and errors)
+  deployment_doc "$f" accounting | grep -A1 'name: KAFKA_OPTS' | grep -q 'value: ""'
 }
 
 @test "easytrade: every MSSQL client waits for db, and db is ready only once loaded" {
