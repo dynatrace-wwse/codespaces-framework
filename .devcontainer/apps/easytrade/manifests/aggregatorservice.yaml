@@ -73,6 +73,14 @@ spec:
       labels:
         app: aggregatorservice
     spec:
+      # BUG 326: sent its first offer request before offerservice was up (ECONNREFUSED :8080).
+      initContainers:
+        - name: wait-for-offerservice
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - until nc -z offerservice 8080; do echo "waiting for offerservice:8080"; sleep 2; done
       containers:
         - name: aggregatorservice-1
           image: gcr.io/dynatrace-demoability/easytrade/aggregatorservice:f505fb9

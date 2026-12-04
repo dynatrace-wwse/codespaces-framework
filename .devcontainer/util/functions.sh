@@ -5398,7 +5398,11 @@ deployUnguard(){
   waitForAllReadyPods unguard
 
   printInfo "Installing Unguard"
-  helm install unguard oci://ghcr.io/dynatrace-oss/unguard/chart/unguard --version 0.12.0 --namespace unguard
+  # localDev.enabled (chart default true) renders an Ingress with no ingressClassName, which
+  # ingress-nginx ignores and logs as "ingress does not contain a valid IngressClass" (BUG 326).
+  # registerApp below writes the Ingress that actually serves unguard.
+  helm install unguard oci://ghcr.io/dynatrace-oss/unguard/chart/unguard --version 0.12.0 --namespace unguard \
+    --set localDev.enabled=false
 
   registerApp "unguard" "unguard" "unguard-envoy-proxy" 8080
 }

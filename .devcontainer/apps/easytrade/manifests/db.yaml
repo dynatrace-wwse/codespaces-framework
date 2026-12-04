@@ -19,6 +19,18 @@ spec:
           env:
             - name: SA_PASSWORD
               value: "yourStrong(!)Password"
+          # BUG 326: no probe meant the Service routed to MSSQL while run-initialization.sh was
+          # still creating TradeManagement, so every client's first connection failed. Ready =
+          # the last table the init script loads has rows.
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P "$SA_PASSWORD" -d TradeManagement -b -Q "IF NOT EXISTS (SELECT 1 FROM dbo.Balancehistory) RAISERROR('loading',16,1)"
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            timeoutSeconds: 5
           resources:
             requests:
               cpu: 100m
