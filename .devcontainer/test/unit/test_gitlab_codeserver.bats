@@ -874,7 +874,7 @@ EOF
   [ "$status" -eq 1 ]
   [[ "$output" == *"CI egress fence NOT enforced"* ]]
   [[ "$output" == *"Aborting sync"* ]]
-  [[ "$output" == *"net.core.wmem_max"* ]]
+  [[ "$output" == *"net.core.wmem_default"* ]]
   [[ "$output" != *"URL:  http"* ]]   # the success banner (URL line) never printed
   grep -q "docker logs --since 10m k3d-enablement-server-0" "$ARGS_LOG"
   grep -q "delete pod gitlab-fence-proof" "$ARGS_LOG"     # never left running

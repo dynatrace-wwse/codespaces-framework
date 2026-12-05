@@ -6220,10 +6220,13 @@ _gitlabProveFence() {
   # every pipeline job failing with "pod status is failed".
   #
   # The known way to fail (2026-12-04, brief 334): k3s' NetworkPolicy
-  # controller writes the whole ruleset in one netlink batch; on a host whose
-  # net.core.wmem_max is the 212992 default, every sync aborts once the ruleset
-  # passes ~84 KB ("Aborting sync ... sendmsg() failed: Message too large") and
-  # new pods get no policy at all. The node's own log says so; it is named here.
+  # controller writes the whole ruleset in one netlink batch. In an unprivileged
+  # (e.g. Sysbox) container iptables-nft cannot grow its socket buffer
+  # (SO_SNDBUFFORCE is EPERM), so the batch must fit the host's
+  # net.core.wmem_default; at the 212992 default every sync aborts once the
+  # ruleset passes ~84 KB ("Aborting sync ... sendmsg() failed: Message too
+  # large") and new pods get no policy at all. Raising wmem_max alone does not
+  # help. The node's own log says so; it is named here.
   # GITLAB_CI_FENCE=0 skips the proof together with the gate.
   [ "${GITLAB_CI_FENCE:-1}" = "0" ] && return 0
   local ns ep ip pod=gitlab-fence-proof i aborts node
@@ -6255,7 +6258,7 @@ _gitlabProveFence() {
   if [ "${aborts:-0}" -gt 0 ] 2>/dev/null; then
     printError "Cause: k3s' NetworkPolicy controller is failing — $aborts \"Aborting sync\" in $node's log, e.g.:"
     printError "  $(docker logs --since 10m "$node" 2>&1 | grep "Aborting sync" | tail -1 | cut -c1-200)"
-    printError "On the HOST, raise net.core.wmem_max and net.core.rmem_max to 4194304 (docs/gitlab-ide.md)."
+    printError "On the HOST, raise net.core.wmem_default to 4194304; wmem_max alone does not help (docs/gitlab-ide.md)."
   else
     printError "No \"Aborting sync\" in $node's log; check that k3s runs its network-policy controller."
   fi

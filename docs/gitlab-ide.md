@@ -58,11 +58,14 @@ them with the workspace's apps.
   `GITLAB_FENCE_PROOF_INTERVAL`). If it still connects, the deploy fails and names the cause from
   the k3s node's log, instead of every pipeline job failing later with only
   `prepare environment: waiting for pod running: pod status is failed`.
-* **Known way for the fence to fail: the host's socket buffer cap** (brief 334, 2026-12-04).
-  k3s' NetworkPolicy controller (kube-router) rewrites the node's whole ruleset in one
-  `iptables-restore`, which iptables-nft sends as one netlink batch. That batch is capped by the
-  **host's** `net.core.wmem_max`/`rmem_max`: a nested container's network namespace inherits
-  them and cannot raise them (under Sysbox `sysctl -w` is `Permission denied`). At the Ubuntu
+* **Known way for the fence to fail: the host's default socket send buffer** (brief 334,
+  2026-12-04). k3s' NetworkPolicy controller (kube-router) rewrites the node's whole ruleset in
+  one `iptables-restore`, which iptables-nft sends as one netlink batch. The batch has to fit
+  the netlink socket's send buffer. iptables-nft grows that buffer only with `SO_SNDBUFFORCE`,
+  which needs `CAP_NET_ADMIN` in the host's init user namespace. In a nested, unprivileged
+  container (a Sysbox seat) the call is refused with `EPERM` and nothing else is tried, so the
+  socket keeps the **host's** `net.core.wmem_default`. A nested network namespace inherits that
+  value and cannot raise it (under Sysbox `sysctl -w` is `Permission denied`). At the Ubuntu
   default of 212992, once the ruleset passes ~84 KB (a cluster with GitLab, the Runner and a
   training's apps does), every sync aborts:
 
@@ -72,10 +75,16 @@ them with the workspace's apps.
   ```
 
   From then on every **new** pod runs with no policy at all, not only CI jobs. Pods created
-  earlier keep their rules, so a quick test can pass while the runner's job pods are open. Fix on
-  the host: `net.core.wmem_max = net.core.rmem_max = 4194304` (Orbital workers get it from
-  `ops/worker/host-sysctl.sh`). The line is in `docker logs k3d-<cluster>-server-0` only: k3s'
-  server is not a pod, so Kubernetes log monitoring never sees it.
+  earlier keep their rules, so a quick test can pass while the runner's job pods are open.
+
+  Fix on the host: `net.core.wmem_default = 4194304` (Orbital workers get it from
+  `ops/worker/host-sysctl.sh`). **Raising `wmem_max` alone does not help**: it was tried first,
+  and a seat at `wmem_max` 4194304 / `wmem_default` 212992 still aborted every sync
+  (2026-12-05). A cluster on a host where k3s runs as real root (a dev box, a Codespace)
+  enforces the policy whatever these values are, so it cannot reproduce the failure.
+
+  The log line is in `docker logs k3d-<cluster>-server-0` only: k3s' server is not a pod, so
+  Kubernetes log monitoring never sees it.
 
 ### Address
 
