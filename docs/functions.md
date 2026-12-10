@@ -406,9 +406,9 @@ alone, still fails and keeps the delete file.
 
 **A trashed document keeps its id.** Monaco derives a document's id from
 `<project>:document:<configId>` (`monaco-<uuid>`), and a document in the trash still holds that
-id. A redeploy after `undeployMonaco` would create the same id, and the Document API answers
-`409 "id already exists: monaco-…"` (measured on PVF, 2026-10-22). The learner token cannot
-purge or restore the trash, so the framework moves to fresh ids instead:
+id. A redeploy that creates the same id gets `409 "id already exists: monaco-…"` (measured on
+PVF, 2026-10-22, and on SRO and PVF on 2026-12-10). It happens after `undeployMonaco`, and also when a new seat has the same
+`DT_SESSION_ID` as an earlier seat that undeployed.
 
 - When an undeploy leaves documents in the trash, it bumps a per-phase generation
   (`.devcontainer/.monaco/.<phase>-generation`). The next `deployMonaco <phase>` names the
@@ -416,10 +416,25 @@ purge or restore the trash, so the framework moves to fresh ids instead:
   so the names a learner sees) does not change.
 - A redeploy **without** an undeploy keeps the project, so it updates the same objects in
   place.
-- A deploy that still meets the 409 — the generation file is gone because a new container
-  started, or an earlier failed undeploy trashed a document — explains the trash, bumps the
-  generation, and asks you to run `deployMonaco <phase>` again. The failed attempt's delete
-  entries are merged into the next delete file, so `undeployMonaco` still reaches what it left.
+- **A deploy that still meets the 409 restores the documents.** This happens when the generation file is gone
+  (a new container, an earlier seat) or an earlier failed undeploy trashed a document.
+  `deployMonaco` reads every id the 409 names. Only Monaco's own `monaco-<uuid>` ids count.
+  It restores each one with `POST /platform/document/v1/trash/documents/<id>/restore`, then runs
+  `monaco deploy` once more, so Monaco finds each document and **updates it in place** under
+  the same name and id. It warns once per document:
+  `'<name>' (<id>) was in the trash from an earlier deploy: restored and updated in place`.
+  The token needs `document:trash.documents:restore` (the app grants it on `DT_MONACO_TOKEN`
+  since brief 394). The API lets only the document's owner restore it, so the token can revive
+  only what its own principal created. It cannot purge, and it cannot read the trash.
+- **When the restore is refused, it falls back once.** A token without the scope gets this.
+  So does a token whose owner lacks the IAM permission: PVF answered `403 "Forbidden"` on
+  2026-12-10. `deployMonaco` warns `restore refused: <id> (HTTP 403)`, bumps the generation and
+  retries automatically, once, in the same call, under the new project name. Seat setup runs
+  `deployMonaco` only once, and the old "run it again" message left seats without their
+  dashboards. Only if the retry also meets the 409 does it fail, bump again and ask you to run
+  `deployMonaco <phase>` again. Each failed attempt's delete entries are merged into the next
+  delete file, so `undeployMonaco` still reaches what it left. A deploy that fails for any
+  other reason never restores anything and never retries.
 
 **Every command is printed.** `deployMonaco`, `undeployMonaco` and `enableDtctl` print each
 `monaco` / `dtctl` command before they run it, as `→ <command>`, so a learner sees the real call
