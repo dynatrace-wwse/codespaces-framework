@@ -208,8 +208,15 @@ fi
 # Replays monaco output: delete-trash-403-real.txt is 2.30.1+wwse.1 against pqa0332h with a
 # 14-scope seat token (host genericised); the others are edited from that shape.
 [ "$1" = delete ] && [ -n "${MONACO_STUB_DELETE_OUTPUT:-}" ] && cat "$MONACO_STUB_DELETE_OUTPUT"
+# deploy-document-409-two.txt (394) is that real file with a second 409 line for another id:
+# the owner's 391 case, two documents trashed by an earlier seat with the same session id.
 # deploy-document-409-real.txt is 2.30.1+wwse.1 against pvf2584h (157): the redeploy after an
 # undeploy that left the dashboard in the trash.
+if [ "$1" = deploy ] && [ -n "${MONACO_STUB_DEPLOY_FAIL_TIMES:-}" ]; then
+  # 394: only the first N deploys fail (output + rc below); later ones succeed.
+  n=$(( $(cat "$TEST_DIR/monaco-deploys" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$TEST_DIR/monaco-deploys"
+  [ "$n" -gt "$MONACO_STUB_DEPLOY_FAIL_TIMES" ] && exit 0
+fi
 [ "$1" = deploy ] && [ -n "${MONACO_STUB_DEPLOY_OUTPUT:-}" ] && cat "$MONACO_STUB_DEPLOY_OUTPUT"
 # Fails only the deploy step (the delete file was generated): a partial deploy.
 [ "$1" = deploy ] && [ -n "${MONACO_STUB_DEPLOY_RC:-}" ] && exit "$MONACO_STUB_DEPLOY_RC"
@@ -310,6 +317,15 @@ if u.path == "/platform/storage/query/v1/query:execute" and method == "POST":
             if (n and r[1] == n.group(1) or i_ and r[0] == i_.group(1)) and r[0] not in seen:
                 seen.add(r[0]); recs.append({"id": r[0], "id_classic": r[2]})  # the FIRST classic app is the frontend's
     reply(200, {"state": "SUCCEEDED", "result": {"records": recs}})
+m = re.fullmatch(r"/platform/document/v1/trash/documents/(monaco-[0-9a-f-]{36})/restore", u.path)
+if m and method == "POST":  # 394: restore is owner-only; DOC_FAKE_RESTORE_CODE=403 replays PVF's refusal
+    code = int(env.get("DOC_FAKE_RESTORE_CODE", "204"))
+    if code == 403:  # the body PVF answered on 2026-12-10 (probe 394)
+        reply(403, {"error": {"code": 403, "message": "Forbidden"}})
+    reply(code, "")
+m = re.fullmatch(r"/platform/document/v1/documents/(monaco-[0-9a-f-]{36})/metadata", u.path)
+if m and method == "GET":
+    reply(200, {"id": m.group(1), "name": "Dashboard " + m.group(1)[7:15], "version": 3})
 reply(500, {"error": {"message": f"fake: no route {method} {u.path}"}})
 EOF
   chmod +x "$BIN/rumfake"
@@ -2502,20 +2518,23 @@ project_in_manifest() {
   [ ! -e "$FAKE_REPO/.devcontainer/.monaco/.tenant-generation" ]
 }
 
-@test "157: deploy refused with 409 'id already exists' (real PVF output) explains the trash and moves on" {
+@test "157/394: a deploy that keeps meeting the 409 (real PVF output) retries ONCE, then explains and moves on" {
   source_functions
   make_monaco_project tenant
-  MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="$MONACO_OUT/deploy-document-409-real.txt" run deployMonaco tenant
+  MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="$MONACO_OUT/deploy-document-409-real.txt" DOC_FAKE_RESTORE_CODE=403 run deployMonaco tenant
   [ "$status" -eq 1 ]
-  echo "$output" | grep -q "still held by a document in the tenant's trash (HTTP 409"
-  echo "$output" | grep -q "new project name, test-enablement-learner-ab12-g1"
+  echo "$output" | grep -q "falling back to a new project name, test-enablement-learner-ab12-g1"
+  echo "$output" | grep -q "even after the automatic retry"
+  echo "$output" | grep -q "new project name, test-enablement-learner-ab12-g2"
   echo "$output" | grep -q "Run again: deployMonaco tenant"
+  # exactly one automatic retry: two monaco deploys, not a loop
+  [ "$(grep -c '^monaco deploy' "$MONACO_LOG")" -eq 2 ]
   # monaco's own output is still shown
   echo "$output" | grep -q 'id already exists: monaco-'
   run deployMonaco tenant
   [ "$status" -eq 0 ]
-  [ "$(project_in_manifest tenant)" = "test-enablement-learner-ab12-g1" ]
-  # the failed attempt's delete entries are kept (merged), so undeploy still reaches them
+  [ "$(project_in_manifest tenant)" = "test-enablement-learner-ab12-g2" ]
+  # the failed attempts' delete entries are kept (merged), so undeploy still reaches them
   [ -f "$FAKE_REPO/.devcontainer/.monaco/tenant/delete.yaml" ]
 }
 
@@ -2573,11 +2592,121 @@ project_in_manifest() {
   command -v zsh >/dev/null || skip "zsh not installed"
   make_monaco_project tenant
   run zsh -c 'cd "$FAKE_REPO"; source .devcontainer/util/variables.sh; source .devcontainer/util/functions.sh >/dev/null
-    MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="'"$MONACO_OUT"'/deploy-document-409-real.txt" deployMonaco tenant; echo "RC1=$?"
+    DOC_FAKE_RESTORE_CODE=403 MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="'"$MONACO_OUT"'/deploy-document-409-real.txt" deployMonaco tenant; echo "RC1=$?"
     deployMonaco tenant >/dev/null; echo "RC2=$?"'
   echo "$output" | grep -q "^RC1=1"
   echo "$output" | grep -q "^RC2=0"
+  [ "$(project_in_manifest tenant)" = "test-enablement-learner-ab12-g2" ]
+}
+
+# ── 394: a 409 restores the trashed documents and updates them in place ──────
+# The seat token carries document:trash.documents:restore (app B2). Restore is
+# owner-only, so it revives only what the token's own principal created. SRO
+# answered 204 (probe 394, 2026-12-10); PVF answered 403 "Forbidden" because
+# the mint client's owner lacks the IAM permission — that is the fallback path.
+
+restore_calls() { cat "$RUM_LOG" 2>/dev/null | grep -c '^POST /platform/document/v1/trash/documents/.*/restore$' || true; }
+
+@test "394: 409 for two trashed documents → both restored → redeployed in place, one WARN per document" {
+  source_functions
+  make_monaco_project tenant
+  MONACO_STUB_DEPLOY_FAIL_TIMES=1 MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="$MONACO_OUT/deploy-document-409-two.txt" run deployMonaco tenant
+  [ "$status" -eq 0 ]
+  # exactly the two ids monaco named, nothing else
+  [ "$(restore_calls)" -eq 2 ]
+  grep -qx 'POST /platform/document/v1/trash/documents/monaco-03eaa7f6-b79a-3504-95ea-5dc2edb7ba90/restore' "$RUM_LOG"
+  grep -qx 'POST /platform/document/v1/trash/documents/monaco-5b1e0c2d-7f3a-3c41-9e2b-0a8d4c6f1e77/restore' "$RUM_LOG"
+  echo "$output" | grep -q "2 document id(s) still held by the tenant's trash"
+  echo "$output" | grep -q "'Dashboard 03eaa7f6' (monaco-03eaa7f6-b79a-3504-95ea-5dc2edb7ba90) was in the trash from an earlier deploy: restored and updated in place"
+  echo "$output" | grep -q "'Dashboard 5b1e0c2d' (monaco-5b1e0c2d-7f3a-3c41-9e2b-0a8d4c6f1e77) was in the trash from an earlier deploy: restored and updated in place"
+  [ "$(echo "$output" | grep -c 'restored and updated in place')" -eq 2 ]
+  # same project, same ids: no generation bump
+  [ "$(project_in_manifest tenant)" = "test-enablement-learner-ab12" ]
+  [ ! -e "$FAKE_REPO/.devcontainer/.monaco/.tenant-generation" ]
+  [ "$(grep -c '^monaco deploy' "$MONACO_LOG")" -eq 2 ]
+  echo "$output" | grep -qF '# again, after the restore'
+  echo "$output" | grep -q "deployed — to undo"
+  no_sentinel_anywhere
+}
+
+@test "394: restore refused with PVF's real 403 → new generation, ONE automatic retry, WARN names the refusal" {
+  source_functions
+  make_monaco_project tenant
+  DOC_FAKE_RESTORE_CODE=403 MONACO_STUB_DEPLOY_FAIL_TIMES=1 MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="$MONACO_OUT/deploy-document-409-two.txt" run deployMonaco tenant
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "restore refused: monaco-03eaa7f6-b79a-3504-95ea-5dc2edb7ba90 (HTTP 403), monaco-5b1e0c2d-7f3a-3c41-9e2b-0a8d4c6f1e77 (HTTP 403)"
+  echo "$output" | grep -q "document:trash.documents:restore on the token, and the token's owner must hold that permission too"
+  echo "$output" | grep -q "falling back to a new project name, test-enablement-learner-ab12-g1"
+  ! echo "$output" | grep -q "restored and updated in place"
+  ! echo "$output" | grep -q "Run again"
   [ "$(project_in_manifest tenant)" = "test-enablement-learner-ab12-g1" ]
+  [ "$(cat "$FAKE_REPO/.devcontainer/.monaco/.tenant-generation")" = 1 ]
+  # first deploy + the one retry; a refused restore never redeploys in place
+  [ "$(grep -c '^monaco deploy' "$MONACO_LOG")" -eq 2 ]
+  no_sentinel_anywhere
+}
+
+@test "394: restore ok but the redeploy still meets a 409 → falls back to the generation retry, still bounded" {
+  source_functions
+  make_monaco_project tenant
+  MONACO_STUB_DEPLOY_FAIL_TIMES=2 MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="$MONACO_OUT/deploy-document-409-real.txt" run deployMonaco tenant
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "falling back to a new project name, test-enablement-learner-ab12-g1"
+  [ "$(project_in_manifest tenant)" = "test-enablement-learner-ab12-g1" ]
+  [ "$(grep -c '^monaco deploy' "$MONACO_LOG")" -eq 3 ]
+}
+
+@test "394: a 409 forever, restore ok every time → stops after one retry (no loop)" {
+  source_functions
+  make_monaco_project tenant
+  MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="$MONACO_OUT/deploy-document-409-real.txt" run deployMonaco tenant
+  [ "$status" -eq 1 ]
+  echo "$output" | grep -q "even after the automatic retry"
+  # call: deploy, restore, deploy → retry: deploy, restore, deploy
+  [ "$(grep -c '^monaco deploy' "$MONACO_LOG")" -eq 4 ]
+  [ "$(restore_calls)" -eq 2 ]
+  [ -z "${_MONACO_TRASH_RETRY:-}" ]
+}
+
+@test "394 control: a non-409 deploy failure never calls restore and never retries" {
+  source_functions
+  make_monaco_project tenant
+  MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="$MONACO_OUT/delete-document-403.txt" run deployMonaco tenant
+  [ "$status" -eq 1 ]
+  [ "$(restore_calls)" -eq 0 ]
+  [ "$(grep -c '^monaco deploy' "$MONACO_LOG")" -eq 1 ]
+  ! echo "$output" | grep -q "falling back"
+}
+
+@test "394 control: only Monaco ids reach the restore call" {
+  source_functions
+  local f="$TEST_DIR/409-odd.txt"
+  { cat "$MONACO_OUT/deploy-document-409-real.txt"
+    echo 'level=ERROR msg="x" error.details="failed with status code 409: id already exists: other-doc; rm -rf /"'
+    echo 'level=ERROR msg="x" error.details="failed with status code 409: id already exists: monaco-../../x"'
+  } > "$f"
+  run _monacoTrashCollisionIds "$f"
+  [ "$output" = "monaco-03eaa7f6-b79a-3504-95ea-5dc2edb7ba90" ]
+}
+
+@test "394: --for keeps the learner key through the automatic retry" {
+  source_functions
+  make_monaco_project tenant
+  DOC_FAKE_RESTORE_CODE=403 MONACO_STUB_DEPLOY_FAIL_TIMES=1 MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="$MONACO_OUT/deploy-document-409-real.txt" run deployMonaco tenant --for alice-01
+  [ "$status" -eq 0 ]
+  grep -qx "  - name: test-enablement-alice-01-g1" "$FAKE_REPO/.devcontainer/.monaco/tenant--alice-01/manifest.yaml"
+  [ ! -e "$FAKE_REPO/.devcontainer/.monaco/tenant" ]
+}
+
+@test "394: the restore path works under zsh (the learner's shell; no word splitting)" {
+  command -v zsh >/dev/null || skip "zsh not installed"
+  make_monaco_project tenant
+  run zsh -c 'cd "$FAKE_REPO"; source .devcontainer/util/variables.sh; source .devcontainer/util/functions.sh >/dev/null
+    MONACO_STUB_DEPLOY_FAIL_TIMES=1 MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="'"$MONACO_OUT"'/deploy-document-409-two.txt" deployMonaco tenant; echo "RC1=$?"'
+  echo "$output" | grep -q "^RC1=0"
+  [ "$(restore_calls)" -eq 2 ]
+  [ "$(echo "$output" | grep -c 'restored and updated in place')" -eq 2 ]
+  [ "$(project_in_manifest tenant)" = "test-enablement-learner-ab12" ]
 }
 
 

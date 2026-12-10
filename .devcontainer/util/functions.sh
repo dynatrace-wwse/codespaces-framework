@@ -1652,6 +1652,51 @@ _monacoTrashCollision() {
   grep -q 'failed with status code 409.*id already exists: monaco-' "$1"
 }
 
+_monacoTrashCollisionIds() {
+  # _monacoTrashCollisionIds <monaco-deploy-output> — every document id a 409
+  # "id already exists" named, one per line, deduplicated. Only Monaco's own
+  # ids (monaco-<uuid>) are accepted: nothing else reaches the restore call.
+  grep -o 'id already exists: monaco-[0-9a-fA-F-]\{36\}' "$1" | sed 's/^id already exists: //' | sort -u
+}
+
+_monacoRestoreTrashed() {
+  # _monacoRestoreTrashed <ids-file> <restored-file> <refused-file> — restores
+  # each Monaco document named in <ids-file> (one id per line) from the
+  # tenant's trash: POST /platform/document/v1/trash/documents/<id>/restore,
+  # scope document:trash.documents:restore. The API lets only the document's
+  # OWNER restore it, so the token can only revive what its own principal
+  # created. Writes "<id>|<name>" per restored document to <restored-file> and
+  # "<id> (HTTP <code>)" per refusal to <refused-file>; returns 1 when any
+  # restore was refused. Files, not variables: zsh does not word-split, and a
+  # $(…) would lose what it set.
+  local id name rc=0
+  : > "$2"; : > "$3"
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    _rumApi POST "/platform/document/v1/trash/documents/$id/restore"
+    case "$RUM_HTTP_CODE" in
+      200|204)
+        name=""
+        _rumApi GET "/platform/document/v1/documents/$id/metadata"
+        [ "$RUM_HTTP_CODE" = 200 ] && name=$(printf '%s' "$RUM_HTTP_BODY" | jq -r '.name // empty' 2>/dev/null)
+        printf '%s|%s\n' "$id" "${name:-$id}" >> "$2" ;;
+      *)
+        printf '%s (HTTP %s)\n' "$id" "$RUM_HTTP_CODE" >> "$3"
+        rc=1 ;;
+    esac
+  done < "$1"
+  return $rc
+}
+
+_monacoDeployOnce() {
+  # _monacoDeployOnce <run-dir> <session> <out-file> — one `monaco deploy`,
+  # shown as it runs (tee) and kept in <out-file>: a trash collision is told
+  # apart by monaco's output. The exit code travels in a file: zsh and bash
+  # name the pipeline status differently.
+  { (cd "$1" && LEARNER_PREFIX="$2" LEARNER_KEY="$2" monaco deploy manifest.yaml -e learner) 2>&1; echo $? > "$3.rc"; } | tee "$3"
+  [ "$(cat "$3.rc" 2>/dev/null)" = 0 ]
+}
+
 _showCmd() {
   # _showCmd <command> — prints the exact command a helper runs, before it
   # runs it, so a learner sees the real monaco / dtctl call. Callers pass it
@@ -2223,17 +2268,52 @@ MANIFESTEOF
     rm -f "$previous"
   fi
   _showCmd "LEARNER_PREFIX=$pfx LEARNER_KEY=$pfx monaco deploy manifest.yaml -e learner"
-  # Shown as it runs (tee) and kept in a file: a trash collision is told apart
-  # by monaco's output. The exit code travels in a file: zsh and bash name
-  # the pipeline status differently.
   local out
   out=$(mktemp) || { printError "monaco/$phase: mktemp failed — nothing was deployed"; return 1; }
-  { (cd "$run" && LEARNER_PREFIX="$session" LEARNER_KEY="$session" monaco deploy manifest.yaml -e learner) 2>&1; echo $? > "$out.rc"; } | tee "$out"
+  if ! _monacoDeployOnce "$run" "$session" "$out" && _monacoTrashCollision "$out"; then
+    # 394: a document id is held by a document in the tenant's trash — an
+    # earlier seat with the same DT_SESSION_ID (or an undeploy whose generation
+    # file is gone) left it there. Restore it, then deploy again: Monaco finds
+    # the document and updates it in place, under the same name and id.
+    local rid rname
+    _monacoTrashCollisionIds "$out" > "$out.ids"
+    printWarn "monaco/$phase: $(grep -c . "$out.ids") document id(s) still held by the tenant's trash (HTTP 409 \"id already exists\") — restoring them to update in place"
+    if _monacoRestoreTrashed "$out.ids" "$out.restored" "$out.refused"; then
+      _showCmd "LEARNER_PREFIX=$pfx LEARNER_KEY=$pfx monaco deploy manifest.yaml -e learner   # again, after the restore"
+      if _monacoDeployOnce "$run" "$session" "$out"; then
+        while IFS='|' read -r rid rname; do
+          [ -n "$rid" ] && printWarn "  '$rname' ($rid) was in the trash from an earlier deploy: restored and updated in place"
+        done < "$out.restored"
+      fi
+    else
+      while IFS='|' read -r rid rname; do
+        [ -n "$rid" ] && printWarn "  '$rname' ($rid) was restored from the trash; it stays in the delete file, so undeployMonaco still removes it"
+      done < "$out.restored"
+      printWarn "  restore refused: $(paste -sd, "$out.refused" | sed 's/,/, /g')"
+      printWarn "  (restore needs document:trash.documents:restore on the token, and the token's owner must hold that permission too)"
+    fi
+    rm -f "$out.ids" "$out.restored" "$out.refused"
+  fi
   if [ "$(cat "$out.rc" 2>/dev/null)" != 0 ]; then
-    if _monacoTrashCollision "$out"; then
+    if _monacoTrashCollision "$out" && [ -z "${_MONACO_TRASH_RETRY:-}" ]; then
+      # Fallback: move to fresh ids (a new project name) and try once more, in
+      # this same call — post-create runs deployMonaco once, so "run again"
+      # left seats without their dashboards.
       _monacoBumpGeneration "$runname"
-      printError "monaco/$phase: a document id is still held by a document in the tenant's trash (HTTP 409 \"id already exists\")."
-      printError "  An earlier undeploy left it there; the learner token cannot purge the trash (by design)."
+      printWarn "monaco/$phase: falling back to a new project name, $(_monacoProjectName "$key")-g$(_monacoGeneration "$runname"), and with it new document ids — retrying once"
+      rm -f "$out" "$out.rc"
+      local retry_rc=0
+      _MONACO_TRASH_RETRY=1
+      if [ -n "$key" ]; then
+        deployMonaco "$phase" --for "$key" || retry_rc=$?
+      else
+        deployMonaco "$phase" || retry_rc=$?
+      fi
+      unset _MONACO_TRASH_RETRY
+      return $retry_rc
+    elif _monacoTrashCollision "$out"; then
+      _monacoBumpGeneration "$runname"
+      printError "monaco/$phase: a document id is still held by a document in the tenant's trash (HTTP 409 \"id already exists\"), even after the automatic retry."
       printError "  The next deploy uses a new project name, $(_monacoProjectName "$key")-g$(_monacoGeneration "$runname"), and with it new document ids."
       printError "  Run again: deployMonaco $phase${key:+ --for $key}"
     else
