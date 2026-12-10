@@ -6690,7 +6690,10 @@ startCodeServer() {
   else
     case "$(detectRunEnvironment)" in
       orbital|orbital_codespaces)
-        printError "startCodeServer: PASSWORD is not set — under Orbital another learner's container can reach this port, so code-server will not run without auth. Refusing."
+        # Expected, not an error: Orbital starts its own code-server with a
+        # per-session PASSWORD when the learner opens the IDE. The refusal
+        # stays (return 1) so `startCodeServer && ...` still sees "not started".
+        printWarn "startCodeServer: not starting code-server without a password — other containers on this host could connect to it. Orbital starts its own code-server with a password when you open the IDE."
         return 1 ;;
     esac
     # No password is only acceptable when nothing but this container can

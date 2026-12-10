@@ -201,7 +201,7 @@ stopCodeServer
 
 | | `PASSWORD` set | `PASSWORD` unset |
 |---|---|---|
-| Orbital | `--auth password`, bound `0.0.0.0` | **refuses to start** |
+| Orbital | `--auth password`, bound `0.0.0.0` | **does not start** — a `WARN`, not an `ERROR`, and returns 1 (see below) |
 | elsewhere | `--auth password`, bound `127.0.0.1` | `--auth none`, bound `127.0.0.1`; a non-loopback `CODE_SERVER_BIND` **refuses to start** |
 
 `PASSWORD` (or `HASHED_PASSWORD`) is code-server's own variable; it is read from the environment,
@@ -209,6 +209,12 @@ never passed as an argument. Under Orbital a password is mandatory because a slo
 worker are reachable from the other learners' containers on the same host. Orbital starts
 code-server with a password it generated, signs in server-side and gives the browser only the
 session cookie. `CODE_SERVER_BIND` overrides the bind address.
+
+Under Orbital, a `startCodeServer` call without `PASSWORD` (for example from a training's
+`post-create.sh`) is therefore **expected and harmless**: it prints a warning — "not starting
+code-server without a password … Orbital starts its own code-server with a password when you open
+the IDE" — starts nothing, and returns 1, so a caller chaining `startCodeServer && …` still sees
+"not started". The learner's first VS Code click is what starts code-server there.
 
 ### Registered as an app
 

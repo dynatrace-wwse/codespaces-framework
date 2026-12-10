@@ -713,15 +713,41 @@ print("gate ok")' "$STATE/helm-values"
   [ "$status" -eq 1 ]; [[ "$output" == *"invalid CODE_SERVER_PORT"* ]]
 }
 
-@test "startCodeServer: under Orbital, no PASSWORD means it refuses to start" {
+@test "startCodeServer: under Orbital, no PASSWORD warns (not an error) and still refuses to start" {
+  # Orbital starts its own code-server with a per-session PASSWORD when the
+  # learner opens the IDE, so a post-create call without one is expected:
+  # a WARN, not an ERROR -- but code-server must still not run without auth.
   export ORBITAL_ENVIRONMENT=true ORBITAL_JOB_ID=job1
   source_functions
   export CODE_SERVER_SHA256 CODE_SERVER_VERSION=9.9.9
   CODE_SERVER_SHA256=$(make_codeserver_fixture 9.9.9)
   run startCodeServer "$FAKE_REPO"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"PASSWORD is not set"* ]]
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"WARN"* ]]
+  [[ "$output" != *"ERROR"* ]]
+  [[ "$output" == *"not starting code-server without a password"* ]]
+  [[ "$output" == *"Orbital starts its own code-server with a password when you open the IDE"* ]]
+  # refusal kept: nothing launched, no pid file, no route (the ide row itself
+  # is installCodeServer's "installed" marker, so it may exist)
   ! grep -q "^code-server --bind" "$ARGS_LOG" || false
+  [ ! -e "$XDG_CACHE_HOME/code-server/pid" ]
+  ! grep -q 'name: ide-ingress' "$STATE/applied.yaml" 2>/dev/null || false
+}
+
+@test "startCodeServer: under Orbital WITH PASSWORD the no-password warning is absent (control)" {
+  export ORBITAL_ENVIRONMENT=true ORBITAL_JOB_ID=job1
+  source_functions
+  export CODE_SERVER_SHA256 CODE_SERVER_VERSION=9.9.9
+  CODE_SERVER_SHA256=$(make_codeserver_fixture 9.9.9)
+  export PASSWORD="cs-SENTINEL-pass-42"
+  docker() { echo "172.18.0.1"; }
+  run startCodeServer "$FAKE_REPO"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"not starting code-server without a password"* ]]
+  grep -q "^code-server --bind-addr 0.0.0.0:${CODE_SERVER_PORT} --auth password" "$ARGS_LOG"
+  [ -s "$XDG_CACHE_HOME/code-server/pid" ]
+  no_secret_anywhere "$output"
+  run stopCodeServer
 }
 
 @test "startCodeServer: local default is auth none on 127.0.0.1, and it is not registered" {
