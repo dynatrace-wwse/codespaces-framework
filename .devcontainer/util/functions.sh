@@ -7690,6 +7690,100 @@ generateTodoTraffic() {
   return 1
 }
 
+# ---------------------------------------------------------------------- link buttons (401)
+#
+# A lab step can carry a link button (`<!-- LAB_LINK name: releaseDashboard -->` in the
+# app). The training supplies the link as a shell function in its my_functions.sh:
+#
+#   link_<name>   prints ONE relative tenant path on stdout, e.g.
+#                 /ui/apps/dynatrace.dashboards/dashboard/<id>
+#                 exit 0 = ok, 2 = not available yet (say why on stderr), other = error.
+#                 Takes no arguments.
+#
+# The app never runs link_<name> itself: it runs the fixed command
+# `dtLink --resolve <name>` in the learner's own environment, reads the one `DTLINK:` line,
+# re-validates it and opens it under the tenant the learner is signed in to. In a terminal
+# (a Codespace, or anywhere without the app) `dtLink <name>` prints the full URL instead.
+#
+# Security contract (docs/framework.md "Link buttons"): the name is a plain identifier, so
+# nothing else can be called and nothing is interpolated into a shell; the output must be a
+# path on the tenant, never a URL with a scheme or another host (`//host`, `/\host`).
+
+# One identifier: no '-', '/', '$', spaces or quotes — the name becomes part of a command.
+DTLINK_NAME_RE='^[A-Za-z][A-Za-z0-9_]{0,47}$'
+# RFC 3986 path/query/fragment characters only: no whitespace, control characters,
+# backslash, quotes, '<', '>', backtick or non-ASCII.
+DTLINK_PATH_RE="^/[A-Za-z0-9._~!\$&'()*+,;=:@%/?#-]*\$"
+DTLINK_PATH_MAX=2048
+
+_dtLinkPathOk() {
+  # _dtLinkPathOk <path> — 0 when <path> is a path on the tenant, else 1.
+  local p="$1" LC_ALL=C      # byte ranges: no locale may widen A-Z to accented letters
+  [ -n "$p" ] || return 1
+  [ "${#p}" -le "$DTLINK_PATH_MAX" ] || return 1
+  [[ "$p" =~ $DTLINK_PATH_RE ]] || return 1
+  case "$p" in
+    //*) return 1 ;;                         # protocol-relative: another host
+    /%2[fF]*|/%5[cC]*) return 1 ;;           # an encoded second slash or backslash
+  esac
+  return 0
+}
+
+_dtLinkOrigin() {
+  # The tenant's apps origin from DT_ENVIRONMENT (scheme + host, no path):
+  # classic *.live.dynatrace.com and labs URLs without `.apps.` are moved to the apps host.
+  local env="${DT_ENVIRONMENT:-}" host
+  case "$env" in https://*) ;; *) return 1 ;; esac
+  host="${env#https://}"; host="${host%%/*}"
+  [ -n "$host" ] || return 1
+  case "$host" in
+    *.live.dynatrace.com) host="${host%.live.dynatrace.com}.apps.dynatrace.com" ;;
+    *.apps.dynatrace.com|*.apps.dynatracelabs.com) ;;
+    *.dynatracelabs.com) host="${host%.dynatracelabs.com}.apps.dynatracelabs.com" ;;
+  esac
+  echo "https://$host"
+}
+
+dtLink() {
+  # dtLink <name>            — print the full URL of this training's link <name>
+  # dtLink --resolve <name>  — print `DTLINK:<path>` and nothing else on stdout (the app's mode)
+  # Exit: 0 ok · 2 not available yet (the function's own reason on stderr) · 64 bad name
+  #       65 the function returned no valid path · 127 no such link · other = the function's error
+  local mode="url" name fn out rc lpath origin
+  local LC_ALL=C   # byte ranges for the name check, whatever the learner's locale
+  if [ "${1:-}" = "--resolve" ]; then mode="resolve"; shift; fi
+  name="${1:-}"
+  if [ "$#" -ne 1 ] || ! [[ "$name" =~ $DTLINK_NAME_RE ]]; then
+    echo "dtLink: usage: dtLink [--resolve] <name> — name is letters, digits and _, starting with a letter" >&2
+    return 64
+  fi
+  fn="link_$name"
+  if ! typeset -f "$fn" >/dev/null 2>&1; then
+    echo "dtLink: no link '$name' in this training (my_functions.sh has no $fn)" >&2
+    return 127
+  fi
+  out=$("$fn" </dev/null)
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    return "$rc"
+  fi
+  # The last non-empty line: a helper inside the function may print noise first.
+  lpath=$(printf '%s\n' "$out" | sed -e 's/[[:space:]]*$//' -e '/^$/d' | tail -n 1)
+  if ! _dtLinkPathOk "$lpath"; then
+    echo "dtLink: link '$name' returned no valid path on the tenant (got: ${lpath:0:80})" >&2
+    return 65
+  fi
+  if [ "$mode" = "resolve" ]; then
+    echo "DTLINK:$lpath"
+    return 0
+  fi
+  if ! origin=$(_dtLinkOrigin); then
+    echo "dtLink: DT_ENVIRONMENT is not set to an https tenant URL; the path is: $lpath" >&2
+    return 65
+  fi
+  echo "$origin$lpath"
+}
+
 # Custom functions for each repo can be added in my_functions.sh
 # Guarded: repos without one (or a shell opened outside the repo) must not error.
 if [ -f "$REPO_PATH/.devcontainer/util/my_functions.sh" ]; then

@@ -817,6 +817,20 @@ A repo's `my_functions.sh` is sourced after `functions.sh`, so a repo that still
 
 ---
 
+## Link Buttons
+
+`dtLink` resolves a training's link button (`link_<name>` in `my_functions.sh`) to a page of the
+learner's tenant. Contract and security rules: [framework.md → Link buttons](framework.md#link-buttons-link_name-and-dtlink-brief-401).
+
+| Function | Signature | Does |
+|---|---|---|
+| `dtLink` | `dtLink <name>` | prints the full URL: `DT_ENVIRONMENT`'s apps origin + the path `link_<name>` printed |
+| `dtLink` | `dtLink --resolve <name>` | prints `DTLINK:<path>` only — what the Enablement app runs on a click |
+
+Exit: `0` ok · `2` not available yet (the function's reason on stderr) · `64` bad name · `65` no valid path · `127` no such link.
+
+---
+
 ## Cert-Manager
 
 | Function | Description |
