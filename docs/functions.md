@@ -819,7 +819,7 @@ A repo's `my_functions.sh` is sourced after `functions.sh`, so a repo that still
 
 ## Link Buttons
 
-`dtLink` resolves a training's link button (`link_<name>` in `my_functions.sh`) to a page of the
+`dtLink` (since 1.26.6) resolves a training's link button (`link_<name>` in `my_functions.sh`) to a page of the
 learner's tenant. Contract and security rules: [framework.md → Link buttons](framework.md#link-buttons-link_name-and-dtlink-brief-401).
 
 | Function | Signature | Does |
