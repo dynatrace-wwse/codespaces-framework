@@ -162,7 +162,10 @@ A trashed document keeps its id, so the next `deployMonaco` uses project `<repo>
 and fresh ids. Without that, the redeploy answered `409 "id already exists"`. A deploy that still meets
 that 409 restores the trashed documents (`document:trash.documents:restore`, owner-only) and
 updates them in place, with one warning per document. If the restore is refused, it moves to
-the next generation and retries once by itself. See "A trashed document keeps its id".
+the next generation and retries by itself, generation after generation, until a deploy lands
+(at most `MONACO_TRASH_MAX_STEPS`, default 20). A learner's N-th seat on such a tenant needs
+about N-1 steps, because each earlier seat's teardown trashed its own generation. See "A trashed
+document keeps its id".
 
 A repo that overrides `MONACO_VERSION` gets the **stock** release from `installMonaco`, but
 `deployMonaco` / `undeployMonaco` refuse to run it while the framework pins a patched build

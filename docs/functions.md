@@ -426,15 +426,33 @@ PVF, 2026-10-22, and on SRO and PVF on 2026-12-10). It happens after `undeployMo
   The token needs `document:trash.documents:restore` (the app grants it on `DT_MONACO_TOKEN`
   since brief 394). The API lets only the document's owner restore it, so the token can revive
   only what its own principal created. It cannot purge, and it cannot read the trash.
-- **When the restore is refused, it falls back once.** A token without the scope gets this.
-  So does a token whose owner lacks the IAM permission: PVF answered `403 "Forbidden"` on
-  2026-12-10. `deployMonaco` warns `restore refused: <id> (HTTP 403)`, bumps the generation and
-  retries automatically, once, in the same call, under the new project name. Seat setup runs
-  `deployMonaco` only once, and the old "run it again" message left seats without their
-  dashboards. Only if the retry also meets the 409 does it fail, bump again and ask you to run
-  `deployMonaco <phase>` again. Each failed attempt's delete entries are merged into the next
-  delete file, so `undeployMonaco` still reaches what it left. A deploy that fails for any
-  other reason never restores anything and never retries.
+- **When the restore is refused, it steps to the next generation until a deploy lands.** A
+  token without the scope gets this. So does a token whose owner lacks the IAM permission: PVF
+  answered `403 "Forbidden"` on 2026-12-10 (its mint principal has no `document:trash.*`, and
+  neither has the factory policy `9569369f`). `deployMonaco` warns
+  `restore refused: <id> (HTTP 403)`, bumps the generation and retries automatically in the
+  same call under the new project name `…-g<N>`. If that generation's ids are held too, it
+  bumps again, and so on, until a deploy lands. Restore is asked only once per call: after a
+  refusal, later generations go straight to the next step. On success it logs
+  `landed on generation -g<N> (project '<name>')`. Seat setup runs `deployMonaco` only once,
+  so "run it again" left seats without their dashboards.
+- **Why it takes several steps (brief 404).** The generation file lives in the seat and dies
+  with it, so every new seat starts at `g0`. Each earlier seat of the same learner
+  (`DT_SESSION_ID`) left its own generation's ids in the trash when its teardown ran
+  `undeployMonaco`. On a tenant that refuses the restore, the learner's **N-th seat needs about
+  N-1 steps**: seat 1 lands on `g0`, seat 2 on `g1`, seat 3 on `g2` (before 1.26.7 it stopped
+  after `g1`, so the third seat failed with rc 1). Each step costs one `409` per document and
+  one `monaco deploy`. The ids of a generation are fixed by its project name, so stepping is
+  deterministic and idempotent; nothing is persisted outside the seat and nothing is purged.
+- **The bound.** At most `MONACO_TRASH_MAX_STEPS` steps per call (default **20**; a
+  non-numeric value means 20). At the bound `deployMonaco` fails loudly with rc 1, names the
+  generation it last tried and the ids still held, bumps the generation once more and asks you
+  to run `deployMonaco <phase>` again. Each failed attempt's delete entries are merged into the
+  next delete file, so `undeployMonaco` still reaches what it left. A deploy that fails for any
+  other reason never restores anything and never steps further.
+- **Later improvement (not built).** Read the trash listing first and start at the first free
+  generation, instead of discovering it one 409 at a time. That needs
+  `document:trash.documents:read` on the learner token, which it does not carry today.
 
 **Every command is printed.** `deployMonaco`, `undeployMonaco` and `enableDtctl` print each
 `monaco` / `dtctl` command before they run it, as `→ <command>`, so a learner sees the real call
