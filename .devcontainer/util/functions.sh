@@ -1791,7 +1791,10 @@ What it does, step by step:
      Every monaco command is printed before it runs (variables as \$NAME).
      After an undeploy left documents in the trash the project is
      <repo>-<DT_SESSION_ID>-g<N>: a trashed document keeps its id, and a
-     create of that id answers 409 "id already exists".
+     create of that id answers 409 "id already exists". On a 409 it
+     restores the documents; if the restore is refused it steps -g<N+1>,
+     -g<N+2>, ... until a deploy lands (at most MONACO_TRASH_MAX_STEPS,
+     default 20).
 
 Required variables (names only):
   DT_ENVIRONMENT  the environment URL
@@ -2278,7 +2281,11 @@ MANIFESTEOF
     local rid rname
     _monacoTrashCollisionIds "$out" > "$out.ids"
     printWarn "monaco/$phase: $(grep -c . "$out.ids") document id(s) still held by the tenant's trash (HTTP 409 \"id already exists\") — restoring them to update in place"
-    if _monacoRestoreTrashed "$out.ids" "$out.restored" "$out.refused"; then
+    if [ -n "${_MONACO_RESTORE_REFUSED:-}" ]; then
+      # 404: refused earlier in this same call (the token's owner lacks the
+      # permission); asking again for every generation only repeats the 403.
+      printWarn "  restore was refused earlier in this deploy — not asked again for: $(paste -sd, "$out.ids" | sed 's/,/, /g')"
+    elif _monacoRestoreTrashed "$out.ids" "$out.restored" "$out.refused"; then
       _showCmd "LEARNER_PREFIX=$pfx LEARNER_KEY=$pfx monaco deploy manifest.yaml -e learner   # again, after the restore"
       if _monacoDeployOnce "$run" "$session" "$out"; then
         while IFS='|' read -r rid rname; do
@@ -2291,39 +2298,56 @@ MANIFESTEOF
       done < "$out.restored"
       printWarn "  restore refused: $(paste -sd, "$out.refused" | sed 's/,/, /g')"
       printWarn "  (restore needs document:trash.documents:restore on the token, and the token's owner must hold that permission too)"
+      _MONACO_RESTORE_REFUSED=1
     fi
     rm -f "$out.ids" "$out.restored" "$out.refused"
   fi
   if [ "$(cat "$out.rc" 2>/dev/null)" != 0 ]; then
-    if _monacoTrashCollision "$out" && [ -z "${_MONACO_TRASH_RETRY:-}" ]; then
-      # Fallback: move to fresh ids (a new project name) and try once more, in
+    # 404: how many generation steps this call has taken, and how many it may.
+    local step="${_MONACO_TRASH_RETRY:-0}" max_steps="${MONACO_TRASH_MAX_STEPS:-20}"
+    case "$step" in ''|*[!0-9]*) step=0 ;; esac
+    case "$max_steps" in ''|*[!0-9]*) max_steps=20 ;; esac
+    if _monacoTrashCollision "$out" && [ "$step" -lt "$max_steps" ]; then
+      # Fallback: move to fresh ids (a new project name) and try again, in
       # this same call — post-create runs deployMonaco once, so "run again"
-      # left seats without their dashboards.
+      # left seats without their dashboards. 404: keep stepping -gN, bounded.
+      # The generation file lives in the seat and dies with it, while every
+      # earlier seat's teardown left ITS -gN ids in the trash: a learner's
+      # third seat meets g0 AND g1 held. The ids of each -gN are fixed by the
+      # project name, so stepping is deterministic and idempotent.
       _monacoBumpGeneration "$runname"
-      printWarn "monaco/$phase: falling back to a new project name, $(_monacoProjectName "$key")-g$(_monacoGeneration "$runname"), and with it new document ids — retrying once"
+      printWarn "monaco/$phase: falling back to a new project name, $(_monacoProjectName "$key")-g$(_monacoGeneration "$runname"), and with it new document ids — retrying (step $((step + 1)) of at most $max_steps)"
       rm -f "$out" "$out.rc"
       local retry_rc=0
-      _MONACO_TRASH_RETRY=1
+      _MONACO_TRASH_RETRY=$((step + 1))
       if [ -n "$key" ]; then
         deployMonaco "$phase" --for "$key" || retry_rc=$?
       else
         deployMonaco "$phase" || retry_rc=$?
       fi
-      unset _MONACO_TRASH_RETRY
+      if [ "$step" -eq 0 ]; then unset _MONACO_TRASH_RETRY _MONACO_RESTORE_REFUSED; else _MONACO_TRASH_RETRY=$step; fi
       return $retry_rc
     elif _monacoTrashCollision "$out"; then
+      local held
+      local last_gen
+      held=$(_monacoTrashCollisionIds "$out" | paste -sd, - | sed 's/,/, /g')
+      last_gen=$(_monacoGeneration "$runname")
       _monacoBumpGeneration "$runname"
-      printError "monaco/$phase: a document id is still held by a document in the tenant's trash (HTTP 409 \"id already exists\"), even after the automatic retry."
+      printError "monaco/$phase: a document id is still held by a document in the tenant's trash (HTTP 409 \"id already exists\"), even after $max_steps automatic $( [ "$max_steps" = 1 ] && echo retry || echo retries) (the last attempt was -g$last_gen)."
+      printError "  Held id(s) at the last attempt: ${held:-none named by monaco}"
+      printError "  Restore was refused or did not help; nothing was purged (the learner token cannot, by design — ENH-114)."
       printError "  The next deploy uses a new project name, $(_monacoProjectName "$key")-g$(_monacoGeneration "$runname"), and with it new document ids."
       printError "  Run again: deployMonaco $phase${key:+ --for $key}"
     else
       printError "monaco deploy of monaco/$phase failed — undo what landed with: undeployMonaco $phase${key:+ --for $key}"
     fi
+    [ "$step" -eq 0 ] && unset _MONACO_RESTORE_REFUSED
     rm -f "$out" "$out.rc"
     _monacoUndoHint "$phase" failed "$run" "$key"
     return 1
   fi
   rm -f "$out" "$out.rc"
+  [ "$generation" -gt 0 ] && printInfo "monaco/$phase: landed on generation -g$generation (project '$project')"
   _monacoUndoHint "$phase" deployed "$run" "$key"
 }
 

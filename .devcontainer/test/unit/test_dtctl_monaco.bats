@@ -212,6 +212,19 @@ fi
 # the owner's 391 case, two documents trashed by an earlier seat with the same session id.
 # deploy-document-409-real.txt is 2.30.1+wwse.1 against pvf2584h (157): the redeploy after an
 # undeploy that left the dashboard in the trash.
+# 404: MONACO_STUB_TRASHED_PROJECTS lists project names whose document ids sit in the
+# tenant's trash (earlier seats' teardowns): a deploy of one of them replays the 409.
+if [ "$1" = deploy ] && [ -n "${MONACO_STUB_TRASHED_PROJECTS:-}" ]; then
+  proj=$(sed -n 's/^  - name: //p' manifest.yaml | head -1)
+  echo "$proj" >> "$TEST_DIR/monaco-projects"
+  for p in ${MONACO_STUB_BROKEN_PROJECTS:-}; do  # fails for another reason (not a 409)
+    if [ "$p" = "$proj" ]; then cat "$MONACO_STUB_BROKEN_OUTPUT"; exit 1; fi
+  done
+  for p in $MONACO_STUB_TRASHED_PROJECTS; do
+    if [ "$p" = "$proj" ]; then cat "$MONACO_STUB_TRASH_OUTPUT"; exit 1; fi
+  done
+  exit 0
+fi
 if [ "$1" = deploy ] && [ -n "${MONACO_STUB_DEPLOY_FAIL_TIMES:-}" ]; then
   # 394: only the first N deploys fail (output + rc below); later ones succeed.
   n=$(( $(cat "$TEST_DIR/monaco-deploys" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$TEST_DIR/monaco-deploys"
@@ -2518,13 +2531,13 @@ project_in_manifest() {
   [ ! -e "$FAKE_REPO/.devcontainer/.monaco/.tenant-generation" ]
 }
 
-@test "157/394: a deploy that keeps meeting the 409 (real PVF output) retries ONCE, then explains and moves on" {
+@test "157/394/404: with the bound at 1, a deploy that keeps meeting the 409 (real PVF output) retries ONCE, then explains and moves on" {
   source_functions
   make_monaco_project tenant
-  MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="$MONACO_OUT/deploy-document-409-real.txt" DOC_FAKE_RESTORE_CODE=403 run deployMonaco tenant
+  MONACO_TRASH_MAX_STEPS=1 MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="$MONACO_OUT/deploy-document-409-real.txt" DOC_FAKE_RESTORE_CODE=403 run deployMonaco tenant
   [ "$status" -eq 1 ]
   echo "$output" | grep -q "falling back to a new project name, test-enablement-learner-ab12-g1"
-  echo "$output" | grep -q "even after the automatic retry"
+  echo "$output" | grep -q "even after 1 automatic retry (the last attempt was -g1)"
   echo "$output" | grep -q "new project name, test-enablement-learner-ab12-g2"
   echo "$output" | grep -q "Run again: deployMonaco tenant"
   # exactly one automatic retry: two monaco deploys, not a loop
@@ -2592,7 +2605,7 @@ project_in_manifest() {
   command -v zsh >/dev/null || skip "zsh not installed"
   make_monaco_project tenant
   run zsh -c 'cd "$FAKE_REPO"; source .devcontainer/util/variables.sh; source .devcontainer/util/functions.sh >/dev/null
-    DOC_FAKE_RESTORE_CODE=403 MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="'"$MONACO_OUT"'/deploy-document-409-real.txt" deployMonaco tenant; echo "RC1=$?"
+    MONACO_TRASH_MAX_STEPS=1 DOC_FAKE_RESTORE_CODE=403 MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="'"$MONACO_OUT"'/deploy-document-409-real.txt" deployMonaco tenant; echo "RC1=$?"
     deployMonaco tenant >/dev/null; echo "RC2=$?"'
   echo "$output" | grep -q "^RC1=1"
   echo "$output" | grep -q "^RC2=0"
@@ -2626,6 +2639,8 @@ restore_calls() { cat "$RUM_LOG" 2>/dev/null | grep -c '^POST /platform/document
   [ "$(grep -c '^monaco deploy' "$MONACO_LOG")" -eq 2 ]
   echo "$output" | grep -qF '# again, after the restore'
   echo "$output" | grep -q "deployed — to undo"
+  ! echo "$output" | grep -q "falling back"
+  ! echo "$output" | grep -q "landed on generation"
   no_sentinel_anywhere
 }
 
@@ -2656,12 +2671,12 @@ restore_calls() { cat "$RUM_LOG" 2>/dev/null | grep -c '^POST /platform/document
   [ "$(grep -c '^monaco deploy' "$MONACO_LOG")" -eq 3 ]
 }
 
-@test "394: a 409 forever, restore ok every time → stops after one retry (no loop)" {
+@test "394/404: a 409 forever, restore ok every time → stops at the bound (here 1; no loop)" {
   source_functions
   make_monaco_project tenant
-  MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="$MONACO_OUT/deploy-document-409-real.txt" run deployMonaco tenant
+  MONACO_TRASH_MAX_STEPS=1 MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="$MONACO_OUT/deploy-document-409-real.txt" run deployMonaco tenant
   [ "$status" -eq 1 ]
-  echo "$output" | grep -q "even after the automatic retry"
+  echo "$output" | grep -q "even after 1 automatic retry"
   # call: deploy, restore, deploy → retry: deploy, restore, deploy
   [ "$(grep -c '^monaco deploy' "$MONACO_LOG")" -eq 4 ]
   [ "$(restore_calls)" -eq 2 ]
@@ -2707,6 +2722,124 @@ restore_calls() { cat "$RUM_LOG" 2>/dev/null | grep -c '^POST /platform/document
   [ "$(restore_calls)" -eq 2 ]
   [ "$(echo "$output" | grep -c 'restored and updated in place')" -eq 2 ]
   [ "$(project_in_manifest tenant)" = "test-enablement-learner-ab12" ]
+}
+
+# ── 404: on a no-restore tenant, keep stepping -gN until a deploy lands ──────
+# The generation file lives in the seat and dies with it, while each earlier
+# seat's teardown (undeployMonaco) left ITS -gN ids in the trash. Seat N of the
+# same learner therefore meets g0..g(N-2) held. Seen on PVF 2026-12-11 (393,
+# seat enablement-2179f131c64c): g0 409 → restore 403 → g1 409 → rc 1.
+
+P0=test-enablement-learner-ab12
+trashed_upto() { # trashed_upto <last-gen> — "P0 P0-g1 … P0-g<last>"
+  local i out="$P0"; for i in $(seq 1 "$1"); do out="$out $P0-g$i"; done; echo "$out"; }
+
+@test "404: g0 and g1 trashed, restore 403 → lands on g2 (the learner's 3rd seat)" {
+  source_functions
+  make_monaco_project tenant
+  MONACO_STUB_TRASHED_PROJECTS="$(trashed_upto 1)" MONACO_STUB_TRASH_OUTPUT="$MONACO_OUT/deploy-document-409-two.txt" \
+    DOC_FAKE_RESTORE_CODE=403 run deployMonaco tenant
+  [ "$status" -eq 0 ]
+  [ "$(project_in_manifest tenant)" = "$P0-g2" ]
+  [ "$(cat "$FAKE_REPO/.devcontainer/.monaco/.tenant-generation")" = 2 ]
+  # g0, g1, g2 — in that order, each once
+  [ "$(paste -sd' ' "$TEST_DIR/monaco-projects")" = "$P0 $P0-g1 $P0-g2" ]
+  echo "$output" | grep -q "falling back to a new project name, $P0-g1, .* (step 1 of at most 20)"
+  echo "$output" | grep -q "falling back to a new project name, $P0-g2, .* (step 2 of at most 20)"
+  echo "$output" | grep -q "landed on generation -g2 (project '$P0-g2')"
+  # restore asked once (both ids), then not again for g1
+  [ "$(restore_calls)" -eq 2 ]
+  echo "$output" | grep -q "restore was refused earlier in this deploy — not asked again"
+  ! echo "$output" | grep -q "Run again"
+  [ -z "${_MONACO_TRASH_RETRY:-}" ] && [ -z "${_MONACO_RESTORE_REFUSED:-}" ]
+  no_sentinel_anywhere
+}
+
+@test "404: g0..g5 trashed (the 7th seat, beyond the old -g1 ceiling) → lands on g6" {
+  source_functions
+  make_monaco_project tenant
+  MONACO_STUB_TRASHED_PROJECTS="$(trashed_upto 5)" MONACO_STUB_TRASH_OUTPUT="$MONACO_OUT/deploy-document-409-real.txt" \
+    DOC_FAKE_RESTORE_CODE=403 run deployMonaco tenant
+  [ "$status" -eq 0 ]
+  [ "$(project_in_manifest tenant)" = "$P0-g6" ]
+  [ "$(grep -c . "$TEST_DIR/monaco-projects")" -eq 7 ]
+  echo "$output" | grep -q "landed on generation -g6"
+  # the delete file keeps every attempted generation's entries (merged), so undeploy reaches them all
+  [ -f "$FAKE_REPO/.devcontainer/.monaco/tenant/delete.yaml" ]
+}
+
+@test "404: the bound is reached → loud rc 1, names the held ids and the last generation, never purges" {
+  source_functions
+  make_monaco_project tenant
+  MONACO_TRASH_MAX_STEPS=3 MONACO_STUB_TRASHED_PROJECTS="$(trashed_upto 9)" MONACO_STUB_TRASH_OUTPUT="$MONACO_OUT/deploy-document-409-two.txt" \
+    DOC_FAKE_RESTORE_CODE=403 run deployMonaco tenant
+  [ "$status" -eq 1 ]
+  [ "$(paste -sd' ' "$TEST_DIR/monaco-projects")" = "$P0 $P0-g1 $P0-g2 $P0-g3" ]
+  echo "$output" | grep -q "even after 3 automatic retries (the last attempt was -g3)"
+  echo "$output" | grep -q "Held id(s) at the last attempt: monaco-03eaa7f6-b79a-3504-95ea-5dc2edb7ba90, monaco-5b1e0c2d-7f3a-3c41-9e2b-0a8d4c6f1e77"
+  echo "$output" | grep -q "nothing was purged"
+  echo "$output" | grep -q "Run again: deployMonaco tenant"
+  [ "$(cat "$FAKE_REPO/.devcontainer/.monaco/.tenant-generation")" = 4 ]
+  # restore asked only at g0; no DELETE of anything, no trash purge
+  [ "$(restore_calls)" -eq 2 ]
+  ! grep -q '^DELETE ' "$RUM_LOG" 2>/dev/null
+  ! grep -q 'trash/documents/[^ ]*$' <(grep -v '/restore$' "$RUM_LOG" 2>/dev/null)
+  [ -z "${_MONACO_TRASH_RETRY:-}" ] && [ -z "${_MONACO_RESTORE_REFUSED:-}" ]
+}
+
+@test "404: the default bound is 20 steps — a 409 forever stops after 21 deploys" {
+  source_functions
+  make_monaco_project tenant
+  MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="$MONACO_OUT/deploy-document-409-real.txt" DOC_FAKE_RESTORE_CODE=403 run deployMonaco tenant
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^monaco deploy' "$MONACO_LOG")" -eq 21 ]
+  echo "$output" | grep -q "even after 20 automatic retries (the last attempt was -g20)"
+  [ "$(restore_calls)" -eq 1 ]
+}
+
+@test "404 control: a non-numeric MONACO_TRASH_MAX_STEPS falls back to 20, never loops forever" {
+  source_functions
+  make_monaco_project tenant
+  MONACO_TRASH_MAX_STEPS='x;1' MONACO_STUB_DEPLOY_RC=1 MONACO_STUB_DEPLOY_OUTPUT="$MONACO_OUT/deploy-document-409-real.txt" DOC_FAKE_RESTORE_CODE=403 run deployMonaco tenant
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^monaco deploy' "$MONACO_LOG")" -eq 21 ]
+}
+
+@test "404 control: a non-409 failure at a later generation stops there, without stepping further" {
+  source_functions
+  make_monaco_project tenant
+  # g0's ids are in the trash; g1 then fails for another reason (a 403 on a document)
+  MONACO_STUB_TRASHED_PROJECTS="$P0" MONACO_STUB_TRASH_OUTPUT="$MONACO_OUT/deploy-document-409-real.txt" \
+    MONACO_STUB_BROKEN_PROJECTS="$P0-g1" MONACO_STUB_BROKEN_OUTPUT="$MONACO_OUT/delete-document-403.txt" \
+    DOC_FAKE_RESTORE_CODE=403 run deployMonaco tenant
+  [ "$status" -eq 1 ]
+  [ "$(paste -sd' ' "$TEST_DIR/monaco-projects")" = "$P0 $P0-g1" ]
+  echo "$output" | grep -q "monaco deploy of monaco/tenant failed"
+  ! echo "$output" | grep -q "landed on generation"
+  ! echo "$output" | grep -q "falling back to a new project name, $P0-g2"
+  [ "$(cat "$FAKE_REPO/.devcontainer/.monaco/.tenant-generation")" = 1 ]
+}
+
+@test "404: --for keeps the learner key through several steps" {
+  source_functions
+  make_monaco_project tenant
+  MONACO_STUB_TRASHED_PROJECTS="test-enablement-alice-01 test-enablement-alice-01-g1 test-enablement-alice-01-g2" \
+    MONACO_STUB_TRASH_OUTPUT="$MONACO_OUT/deploy-document-409-real.txt" DOC_FAKE_RESTORE_CODE=403 run deployMonaco tenant --for alice-01
+  [ "$status" -eq 0 ]
+  grep -qx "  - name: test-enablement-alice-01-g3" "$FAKE_REPO/.devcontainer/.monaco/tenant--alice-01/manifest.yaml"
+  [ ! -e "$FAKE_REPO/.devcontainer/.monaco/tenant" ]
+}
+
+@test "404: several steps work under zsh (the learner's shell)" {
+  command -v zsh >/dev/null || skip "zsh not installed"
+  make_monaco_project tenant
+  run zsh -c 'cd "$FAKE_REPO"; source .devcontainer/util/variables.sh; source .devcontainer/util/functions.sh >/dev/null
+    MONACO_STUB_TRASHED_PROJECTS="'"$(trashed_upto 2)"'" MONACO_STUB_TRASH_OUTPUT="'"$MONACO_OUT"'/deploy-document-409-two.txt" DOC_FAKE_RESTORE_CODE=403 deployMonaco tenant; echo "RC1=$?"
+    echo "LEFT=${_MONACO_TRASH_RETRY:-}${_MONACO_RESTORE_REFUSED:-}"'
+  echo "$output" | grep -q "^RC1=0"
+  echo "$output" | grep -q "^LEFT=$"
+  [ "$(project_in_manifest tenant)" = "$P0-g3" ]
+  [ "$(restore_calls)" -eq 2 ]
 }
 
 
