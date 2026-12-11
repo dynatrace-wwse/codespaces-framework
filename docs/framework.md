@@ -561,7 +561,8 @@ link_releaseDashboard() {
 | Output | one **relative** path on the tenant (`/ui/apps/…`), last non-empty stdout line; earlier lines are ignored |
 | Exit | `0` ok · `2` not available yet — the stderr line is shown to the learner · anything else is an error |
 
-`dtLink` (in `functions.sh`) is the only caller:
+`dtLink` (in `functions.sh`, **since framework 1.26.6** — a training on an older `FRAMEWORK_VERSION`
+pin has no `dtLink`, and the app's button then tells the learner to ask the trainer) is the only caller:
 
 - `dtLink <name>` — prints the full URL (`DT_ENVIRONMENT`'s apps origin + the path). Works in any
   terminal, Codespaces included: this is what a learner without the app runs.
