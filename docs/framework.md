@@ -535,12 +535,66 @@ overwrites one, and `sync validate` flags it in a training **without**
 `workshop-post-create.sh` (it would never be loaded there). Tests:
 `.devcontainer/test/unit/test_workshop_my_functions.bats`.
 
+### Link buttons: `link_<name>` and `dtLink` (brief 401)
+
+A lab step in the Enablement app can carry a **link button** — "Open my Release Evaluation",
+"Open my trace" — that opens a page of the learner's *own* tenant which only the environment
+knows how to find (a dashboard id, a trace id, a DQL result). The app's directive names the
+link; the training supplies it as a function in `my_functions.sh`, so a training adds links
+without a framework change:
+
+```bash title=".devcontainer/util/my_functions.sh"
+link_releaseDashboard() {
+  # ONE relative tenant path on stdout. Exit 0 = ok, 2 = not available yet (reason on stderr).
+  local id
+  id=$(dtctl get documents -o json 2>/dev/null \
+       | jq -r --arg n "$(seatId) · Release Evaluation" '.[] | select(.name==$n) | .id' | head -1)
+  [ -n "$id" ] || { echo "Your dashboard is not deployed yet — finish step 2 first." >&2; return 2; }
+  echo "/ui/apps/dynatrace.dashboards/dashboard/$id"
+}
+```
+
+| | Contract |
+|---|---|
+| Name | `link_` + a plain identifier: a letter, then letters, digits or `_`, at most 48 characters |
+| Arguments | **none** — the function gets no arguments and no stdin |
+| Output | one **relative** path on the tenant (`/ui/apps/…`), last non-empty stdout line; earlier lines are ignored |
+| Exit | `0` ok · `2` not available yet — the stderr line is shown to the learner · anything else is an error |
+
+`dtLink` (in `functions.sh`) is the only caller:
+
+- `dtLink <name>` — prints the full URL (`DT_ENVIRONMENT`'s apps origin + the path). Works in any
+  terminal, Codespaces included: this is what a learner without the app runs.
+- `dtLink --resolve <name>` — prints `DTLINK:<path>` and nothing else on stdout. This is the
+  fixed command the app runs, through Orbital, in the learner's own environment.
+
+Exit codes: `64` bad name or extra arguments · `127` no such `link_<name>` · `65` the function
+printed no valid path (or, in URL mode, `DT_ENVIRONMENT` is not an https URL) · otherwise the
+function's own code.
+
+**Security — why the rules are strict.** The app runs this on a click, in a container that
+holds the seat's Dynatrace tokens, and opens what comes back in a new tab.
+
+- The name is an identifier and only `link_*` is callable, so a crafted page cannot run
+  `deployMonaco`, `applySolution` or `a;curl …` through a link button.
+- A valid path starts with exactly one `/`, contains only URL path/query/fragment characters
+  (no whitespace, `\`, quotes, `<`, `>`, backtick or non-ASCII), is at most 2048 characters, and is
+  neither protocol-relative (`//host`) nor an encoded one (`/%2F…`, `/%5C…`). So
+  `javascript:`, `data:`, `https://other.host` and `/\other.host` can never come back.
+- The app checks the same rules again on its side, and takes the origin from the tenant the
+  learner is signed in to — never from the container.
+
+On the GitHub Pages site the app's `<!-- LAB_LINK -->` directive is an HTML comment and is not
+shown. If Pages readers should be told, add a plain sentence beside it: "run
+`dtLink releaseDashboard` in your terminal". Tests: `.devcontainer/test/unit/test_dtlink.bats`.
+
 ### Common patterns
 
 | Pattern | How to implement |
 |---------|-----------------|
 | Deploy a custom app and register it | `registerApp <name> <namespace> <service> <port>` |
 | Override a framework function | Redefine it in `my_functions.sh` (sourced last, wins) |
+| Give a lab step a link button | `link_<name>` in `my_functions.sh`, see "Link buttons" above |
 | Add DT credentials to a K8s secret | `dynatraceEvalReadSaveCredentials` then `kubectl create secret ...` |
 | Wait for pods to stabilize | `waitForAllReadyPods <namespace>` |
 | Deploy via Helm | Standard `helm install` inside the function |
