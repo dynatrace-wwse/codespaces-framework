@@ -19,7 +19,7 @@ setup() {
   export XDG_CONFIG_HOME="$HOME/.config"
   export XDG_DATA_HOME="$HOME/.local/share"
   mkdir -p "$HOME"
-  unset DTCTL_CONFIG DTCTL_VERSION DTUI_VERSION DTWIZ_VERSION MONACO_VERSION DTCTL_TOKEN_VAR MONACO_TOKEN_VAR DT_SESSION_ID GITHUB_USER
+  unset DTCTL_SAFETY DTCTL_CONFIG DTCTL_VERSION DTUI_VERSION DTWIZ_VERSION MONACO_VERSION DTCTL_TOKEN_VAR MONACO_TOKEN_VAR DT_SESSION_ID GITHUB_USER
 
   export FAKE_REPO="$TEST_DIR/workspaces/test-enablement"
   mkdir -p "$FAKE_REPO/.devcontainer/util" "$FAKE_REPO/.devcontainer/test"
@@ -783,6 +783,53 @@ pin_patched() {
   grep -qxF "$PATCHED_URL/monaco-linux-amd64" "$CURL_LOG"
   refute grep -q "$UPSTREAM_DL/v2.30.1" "$CURL_LOG"
   [ -x "$INSTALL_DIR/monaco" ]
+}
+
+# ── DTCTL_SAFETY (byoa#32): a repo opts its dtctl context into readwrite-mine ──
+
+@test "installDTTools: DTCTL_SAFETY unset → the dtctl context is readonly (default unchanged)" {
+  source_functions
+  pin_devtools
+  unset DTCTL_SAFETY
+  DT_TOOLS=dtctl run installDTTools
+  [ "$status" -eq 0 ]
+  grep -qF 'safety-level: readonly' "$XDG_CONFIG_HOME/dtctl/config"
+  refute grep -q "readwrite" "$XDG_CONFIG_HOME/dtctl/config"
+  no_sentinel_anywhere
+}
+
+@test "installDTTools: DTCTL_SAFETY=readwrite → readwrite-mine, never readwrite-all" {
+  source_functions
+  pin_devtools
+  DTCTL_SAFETY=readwrite DT_TOOLS=dtctl run installDTTools
+  [ "$status" -eq 0 ]
+  grep -qF 'safety-level: readwrite-mine' "$XDG_CONFIG_HOME/dtctl/config"
+  grep -q -- "--safety-level readwrite-mine" "$DTCTL_LOG"
+  refute grep -q "readwrite-all" "$XDG_CONFIG_HOME/dtctl/config"
+  no_sentinel_anywhere
+}
+
+@test "installDTTools: DTCTL_SAFETY=readonly is the default, said explicitly — no warning" {
+  source_functions
+  pin_devtools
+  DTCTL_SAFETY=readonly DT_TOOLS=dtctl run installDTTools
+  [ "$status" -eq 0 ]
+  grep -qF 'safety-level: readonly' "$XDG_CONFIG_HOME/dtctl/config"
+  refute grep -q "DTCTL_SAFETY" <<<"$output"
+}
+
+@test "installDTTools: any other DTCTL_SAFETY warns and stays readonly (a typo never widens it)" {
+  source_functions
+  pin_devtools
+  local v
+  for v in readwrite-all readwrite-mine READWRITE yes 1 " readwrite"; do
+    rm -rf "$XDG_CONFIG_HOME/dtctl" "$INSTALL_DIR/dtctl"
+    DTCTL_SAFETY="$v" DT_TOOLS=dtctl run installDTTools
+    [ "$status" -eq 0 ]
+    grep -q "DTCTL_SAFETY .* dtctl stays read-only" <<<"$output" || { echo "no warning for '$v'"; false; }
+    grep -qF 'safety-level: readonly' "$XDG_CONFIG_HOME/dtctl/config" || { echo "not readonly for '$v'"; false; }
+    refute grep -q "readwrite" "$XDG_CONFIG_HOME/dtctl/config"
+  done
 }
 
 # A stock Monaco baked into an image: present, runnable, but not the patched

@@ -36,7 +36,7 @@ builds — GitHub Codespaces, Orbital, a local container:
 | `DT_TOOLS` | Installs |
 |---|---|
 | unset / empty / `none` / `off` | nothing (the hint is printed) |
-| `dtctl` | dtctl (plus its read-only context when `DT_DTCTL_TOKEN` is set) |
+| `dtctl` | dtctl (plus its context when `DT_DTCTL_TOKEN` is set: `readonly`, or `readwrite-mine` with `DTCTL_SAFETY=readwrite`) |
 | `dtui` | dtui (it connects through dtctl's context, so a repo that wants it working usually lists `dtctl,dtui`) |
 | `dtwiz` | dtwiz |
 | `monaco` | Monaco |
@@ -78,6 +78,20 @@ unless asked, so it is ignored (with a warning when set).
    `${DT_DTCTL_TOKEN}`. The token value is never printed and never written to the config, and
    the config is left **read-only** (see below). Without the token, dtctl is installed with no
    context.
+
+    **A lab that creates or changes things with dtctl** (`dtctl apply`, `create`, `edit`,
+    `delete`) sets **`DTCTL_SAFETY=readwrite`** next to `DT_TOOLS`; the context is then
+    `readwrite-mine` (never `readwrite-all`). Unset, or `readonly`, keeps `readonly`; any other
+    value warns and keeps `readonly`, so a typo never widens it. Without it a write fails with
+    `Context 'enablement' (readonly) does not allow create operations`. The safety level is a
+    guard inside dtctl only — the token's scopes decide what the tenant allows
+    ([Credentials](functions.md#dtctl-monaco-opt-in)).
+
+    ```bash
+    export DT_TOOLS=dtctl,dtui,monaco
+    export DTCTL_SAFETY=readwrite    # the lab writes with dtctl
+    setUpTerminal
+    ```
 6. Monaco needs no context: `deployMonaco` reads `DT_MONACO_TOKEN` by name when a repo deploys.
    How a repo deploys and undoes it: [The `monaco/` folder](functions.md#the-monaco-folder), or
    `deployMonaco -h` / `undeployMonaco -h` in the terminal.

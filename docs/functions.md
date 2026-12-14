@@ -127,7 +127,7 @@ MCP is opt-in. The generated `mcp.json` runs `@dynatrace-oss/dynatrace-mcp-serve
 
 | Function | Signature | Description |
 |---|---|---|
-| `installDTTools` | `installDTTools [dtctl\|dtui\|dtwiz\|monaco\|all]` | **Opt-in** (like MCP): `setUpTerminal` runs it at the start of post-create when the repo sets `DT_TOOLS` (`dtctl`, `dtui`, `dtwiz`, `monaco`, `all`), else prints the hint `Type 'installDTTools'`. Installs dtctl, dtui, dtwiz and/or Monaco at the framework's pinned versions, plus a read-only dtctl context when `DT_DTCTL_TOKEN` is set. An unknown `DT_TOOLS` entry warns. Never fatal — see [dtctl, dtui, dtwiz & Monaco](dtctl-monaco.md). `installDevTools` is a deprecated alias |
+| `installDTTools` | `installDTTools [dtctl\|dtui\|dtwiz\|monaco\|all]` | **Opt-in** (like MCP): `setUpTerminal` runs it at the start of post-create when the repo sets `DT_TOOLS` (`dtctl`, `dtui`, `dtwiz`, `monaco`, `all`), else prints the hint `Type 'installDTTools'`. Installs dtctl, dtui, dtwiz and/or Monaco at the framework's pinned versions, plus a dtctl context when `DT_DTCTL_TOKEN` is set — `readonly`, or `readwrite-mine` when the repo sets `DTCTL_SAFETY=readwrite` (any other value warns and stays `readonly`). An unknown `DT_TOOLS` entry warns. Never fatal — see [dtctl, dtui, dtwiz & Monaco](dtctl-monaco.md). `installDevTools` is a deprecated alias |
 | `installDtctl` | `installDtctl [dir]` | Installs dtctl only (no context), checksum-verified |
 | `installDtui` | `installDtui [dir]` | Installs [dtui](https://github.com/dynatrace-oss/dtui) (`DTUI_VERSION`, checksum-verified like dtctl) — the read-only terminal UI; it connects through dtctl's context |
 | `installDtwiz` | `installDtwiz [dir]` | Installs [dtwiz](https://github.com/dynatrace-oss/dtwiz) (`DTWIZ_VERSION`, checksum-verified like dtctl) from the release asset, not dtwiz's `install.sh`. dtwiz reads `DT_ENVIRONMENT` / `DT_PLATFORM_TOKEN` itself; nothing is configured |
@@ -169,7 +169,7 @@ A pin that is not `x.y.z` is refused before any download: nothing is written to 
 | context | `enablement` (`DTCTL_CONTEXT`) |
 | environment | `$DT_ENVIRONMENT` |
 | token | the literal reference `${DT_DTCTL_TOKEN}` (or `${NAME}` with `--token-var NAME`). dtctl expands it on every command; the value is never written to the config |
-| safety level | `readonly`; `--readwrite` sets `readwrite-mine`. Safety levels are a **client-side** guard — they do not narrow what the token itself may do |
+| safety level | `readonly`; `--readwrite` sets `readwrite-mine` (through `installDTTools`/`setUpTerminal`: `DTCTL_SAFETY=readwrite`). Safety levels are a **client-side** guard — they do not narrow what the token itself may do |
 | storage | `DTCTL_TOKEN_STORAGE=file` (a container has no keyring) |
 
 !!! warning "dtctl commands that expose the token"

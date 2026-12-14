@@ -1374,7 +1374,9 @@ installDTTools() {
   # dtui, dtwiz and Monaco at the framework's pinned versions (DTCTL_VERSION,
   # DTUI_VERSION, DTWIZ_VERSION, MONACO_VERSION in
   # variables.sh), checksum-verified. When DT_DTCTL_TOKEN is set it also
-  # configures a read-only dtctl context (enableDtctl).
+  # configures a dtctl context (enableDtctl): read-only unless the repo sets
+  # DTCTL_SAFETY=readwrite, which passes --readwrite (readwrite-mine). Any other
+  # value warns and stays read-only — a typo never widens the guard.
   #
   # Opt-in, like MCP: setUpTerminal runs it only when the repo sets DT_TOOLS
   # (dtctl, dtui, dtwiz, monaco or all — environment, .devcontainer/.env, containerEnv, or
@@ -1419,7 +1421,13 @@ installDTTools() {
   DEVTOOLS_DEADLINE=$(( $(date +%s) + budget ))
   if [ -n "$want_dtctl" ]; then
     if _varIsSet DT_DTCTL_TOKEN && [ -n "$DT_ENVIRONMENT" ]; then
-      _devToolStep "dtctl" enableDtctl
+      case "${DTCTL_SAFETY:-readonly}" in
+        readwrite) _devToolStep "dtctl" enableDtctl --readwrite ;;
+        readonly)  _devToolStep "dtctl" enableDtctl ;;
+        *)
+          printWarn "DTCTL_SAFETY '${DTCTL_SAFETY}' is not readonly or readwrite — dtctl stays read-only"
+          _devToolStep "dtctl" enableDtctl ;;
+      esac
     else
       _devToolStep "dtctl" installDtctl
       _varIsSet DT_DTCTL_TOKEN && printWarn "DT_DTCTL_TOKEN is set but DT_ENVIRONMENT is not — dtctl installed without a context"
