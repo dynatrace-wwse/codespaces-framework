@@ -1100,21 +1100,28 @@ installDtwiz() {
 }
 
 enableDtctl() {
-  # enableDtctl [--readwrite] [--token-var NAME]
+  # enableDtctl [--readwrite | --readwrite-all] [--token-var NAME]
   # Installs the latest dtctl (pin with DTCTL_VERSION), verified against the
   # release's checksums.txt, and configures a non-interactive context:
   #   environment  = $DT_ENVIRONMENT
   #   token        = a literal ${NAME} reference (default DT_DTCTL_TOKEN), which
   #                  dtctl resolves at run time — the value is never written
-  #   safety level = readonly; --readwrite opts into readwrite-mine
+  #   safety level = readonly; --readwrite opts into readwrite-mine,
+  #                  --readwrite-all into readwrite-all. With a factory/seat token
+  #                  readwrite-mine allows CREATE only: the token is a platform
+  #                  token without app-engine:apps:run, so dtctl cannot learn its
+  #                  user and treats every existing resource as not "mine".
+  #                  readwrite-all lets the learner change ANY document/setting the
+  #                  token reaches — on a shared tenant, other learners' too.
   # DTCTL_TOKEN_STORAGE=file: a container has no keyring.
   local level="readonly" token_var="${DTCTL_TOKEN_VAR:-DT_DTCTL_TOKEN}"
   local ctx="${DTCTL_CONTEXT:-enablement}" dir="${DTCTL_INSTALL_DIR:-/usr/local/bin}"
   while [ $# -gt 0 ]; do
     case "$1" in
       --readwrite) level="readwrite-mine" ;;
+      --readwrite-all) level="readwrite-all" ;;
       --token-var) shift; token_var="$1" ;;
-      *) printError "enableDtctl: unknown argument '$1'. Usage: enableDtctl [--readwrite] [--token-var NAME]"; return 2 ;;
+      *) printError "enableDtctl: unknown argument '$1'. Usage: enableDtctl [--readwrite | --readwrite-all] [--token-var NAME]"; return 2 ;;
     esac
     shift
   done
@@ -1185,6 +1192,7 @@ enableDtctl() {
     printWarn "$token_var is not set — dtctl is configured, but commands fail until it is"
   fi
   printInfo "dtctl context '$ctx' → $DT_ENVIRONMENT, safety level $level, token from \$$token_var"
+  [ "$level" = "readwrite-all" ] && printWarn "dtctl is readwrite-all: it can change or delete ANY document or setting this token reaches on $DT_ENVIRONMENT — other learners' too"
   printInfo "Try: dtctl get dashboards   ·   disable with: disableDtctl"
   printInfo "Note: the config is read-only; to change the context re-run enableDtctl, not 'dtctl config'"
 }
@@ -1374,7 +1382,11 @@ installDTTools() {
   # dtui, dtwiz and Monaco at the framework's pinned versions (DTCTL_VERSION,
   # DTUI_VERSION, DTWIZ_VERSION, MONACO_VERSION in
   # variables.sh), checksum-verified. When DT_DTCTL_TOKEN is set it also
-  # configures a read-only dtctl context (enableDtctl).
+  # configures a dtctl context (enableDtctl): read-only unless the repo sets
+  # DTCTL_SAFETY=readwrite-all (--readwrite-all: the learner may change any
+  # document/setting the token reaches, other learners' included) or
+  # DTCTL_SAFETY=readwrite-mine (--readwrite: create only, with a seat token).
+  # Any other value warns and stays read-only — a typo never widens the guard.
   #
   # Opt-in, like MCP: setUpTerminal runs it only when the repo sets DT_TOOLS
   # (dtctl, dtui, dtwiz, monaco or all — environment, .devcontainer/.env, containerEnv, or
@@ -1419,7 +1431,14 @@ installDTTools() {
   DEVTOOLS_DEADLINE=$(( $(date +%s) + budget ))
   if [ -n "$want_dtctl" ]; then
     if _varIsSet DT_DTCTL_TOKEN && [ -n "$DT_ENVIRONMENT" ]; then
-      _devToolStep "dtctl" enableDtctl
+      case "${DTCTL_SAFETY:-readonly}" in
+        readwrite-all)  _devToolStep "dtctl" enableDtctl --readwrite-all ;;
+        readwrite-mine) _devToolStep "dtctl" enableDtctl --readwrite ;;
+        readonly)       _devToolStep "dtctl" enableDtctl ;;
+        *)
+          printWarn "DTCTL_SAFETY '${DTCTL_SAFETY}' is not readonly, readwrite-mine or readwrite-all — dtctl stays read-only"
+          _devToolStep "dtctl" enableDtctl ;;
+      esac
     else
       _devToolStep "dtctl" installDtctl
       _varIsSet DT_DTCTL_TOKEN && printWarn "DT_DTCTL_TOKEN is set but DT_ENVIRONMENT is not — dtctl installed without a context"
