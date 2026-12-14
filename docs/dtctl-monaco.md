@@ -36,7 +36,7 @@ builds — GitHub Codespaces, Orbital, a local container:
 | `DT_TOOLS` | Installs |
 |---|---|
 | unset / empty / `none` / `off` | nothing (the hint is printed) |
-| `dtctl` | dtctl (plus its context when `DT_DTCTL_TOKEN` is set: `readonly`, or `readwrite-mine` with `DTCTL_SAFETY=readwrite`) |
+| `dtctl` | dtctl (plus its context when `DT_DTCTL_TOKEN` is set: `readonly` unless the repo sets `DTCTL_SAFETY`, see step 5) |
 | `dtui` | dtui (it connects through dtctl's context, so a repo that wants it working usually lists `dtctl,dtui`) |
 | `dtwiz` | dtwiz |
 | `monaco` | Monaco |
@@ -80,16 +80,38 @@ unless asked, so it is ignored (with a warning when set).
    context.
 
     **A lab that creates or changes things with dtctl** (`dtctl apply`, `create`, `edit`,
-    `delete`) sets **`DTCTL_SAFETY=readwrite`** next to `DT_TOOLS`; the context is then
-    `readwrite-mine` (never `readwrite-all`). Unset, or `readonly`, keeps `readonly`; any other
-    value warns and keeps `readonly`, so a typo never widens it. Without it a write fails with
-    `Context 'enablement' (readonly) does not allow create operations`. The safety level is a
-    guard inside dtctl only — the token's scopes decide what the tenant allows
-    ([Credentials](functions.md#dtctl-monaco-opt-in)).
+    `delete`) sets **`DTCTL_SAFETY`** next to `DT_TOOLS`. Without it a write fails with
+    `Context 'enablement' (readonly) does not allow create operations`.
+
+    | `DTCTL_SAFETY` | Context | What the learner's dtctl may do |
+    |---|---|---|
+    | unset / `readonly` | `readonly` | read only (the default) |
+    | `readwrite-all` | `readwrite-all` | create, update and delete **anything the token reaches** |
+    | `readwrite-mine` | `readwrite-mine` | read and **create only** — see the note below |
+    | anything else | `readonly` | a warning is printed; a typo never widens the guard |
+
+    !!! warning "`readwrite-all` lets a learner change other learners' work"
+        Every seat token on a tenant is minted by the same client and acts as the same
+        service user. With `readwrite-all`, a learner's dtctl can update or delete **other
+        learners' documents** and **shared configuration** (settings, extension
+        configurations, shared dashboards and notebooks) on the same tenant. Post-create
+        prints a warning saying so. Opt in only when the lab needs to update or delete.
+
+    **Why `readwrite-mine` is create-only here.** dtctl allows an update or delete under
+    `readwrite-mine` only when it can prove the resource is the current user's. It asks
+    `/platform/metadata/v1/user`, which needs `app-engine:apps:run`; the factory/seat token
+    has no such scope, so the user is unknown and every existing resource is "not mine".
+    `dtctl apply -f` of a file **without** an `id` (a create) works; re-applying a file
+    that carries an `id` (an update) is refused. Adding the scope would not help: all seats
+    share one service user, so "mine" would mean every seat's documents.
+
+    The safety level is a guard inside dtctl only — the token's scopes decide what the tenant
+    allows ([Credentials](functions.md#dtctl-monaco-opt-in)); the same token already writes
+    through `curl` or Monaco.
 
     ```bash
     export DT_TOOLS=dtctl,dtui,monaco
-    export DTCTL_SAFETY=readwrite    # the lab writes with dtctl
+    export DTCTL_SAFETY=readwrite-all   # the lab creates AND updates with dtctl
     setUpTerminal
     ```
 6. Monaco needs no context: `deployMonaco` reads `DT_MONACO_TOKEN` by name when a repo deploys.
