@@ -90,6 +90,7 @@ Supported environment types: `prod`, `sprint`, `dev`, `labs`, `custom`.
 | Function | Signature | Description |
 |---|---|---|
 | `variablesNeeded` | `variablesNeeded VAR:true VAR:false ...` | Validates required/optional variables; validates DT token format and parses DT_ENVIRONMENT |
+| `checkTrainingVariables` | `checkTrainingVariables` | Reports every `variables:` entry of the repo's `dt-tokens.yaml` that has no value: an ERROR naming it and where to set it (Orbital or Codespaces). Never stops the start, never prints a value. Called by `finalizePostCreation`. See [Training variables](dynatrace-integration.md#training-variables-values-a-person-assigns-never-minted) |
 | `validateSaveCredentials` | `validateSaveCredentials [env token ingest]` | Validates and exports DT credentials |
 | `dynatraceEvalReadSaveCredentials` | `dynatraceEvalReadSaveCredentials [env token ingest]` | Full evaluation pipeline: reads env vars or args, validates, exports, prints |
 | `verifyParseSecret` | `verifyParseSecret <secret>` | **Deprecated** — use `parseDynatraceEnvironment` and `variablesNeeded` instead |

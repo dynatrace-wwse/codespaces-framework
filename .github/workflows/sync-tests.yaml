@@ -40,6 +40,7 @@ jobs:
         run: |
           set -o pipefail
           python3 -m pytest -q sync/tests/test_core_delivery.py sync/tests/test_cmd_validate.py \
+            sync/tests/test_core_training_vars.py \
             | tee "$RUNNER_TEMP/pytest.out"
           n=$(grep -oE '^[0-9]+ passed' "$RUNNER_TEMP/pytest.out" | grep -oE '^[0-9]+')
-          [ "${n:-0}" -ge 59 ] || { echo "::error::expected >= 59 tests, ran ${n:-0}"; exit 1; }
+          [ "${n:-0}" -ge 116 ] || { echo "::error::expected >= 116 tests, ran ${n:-0}"; exit 1; }

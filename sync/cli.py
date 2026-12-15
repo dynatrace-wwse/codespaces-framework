@@ -206,6 +206,15 @@ def main():
     )
     cd.add_argument("path", nargs="?", default=".", help="Training repo checkout (default: .)")
 
+    # training-variables (brief 445)
+    tv = subparsers.add_parser(
+        "training-variables",
+        help="Check a training's dt-tokens.yaml variables against devcontainer.json secrets; exit 1 when invalid",
+    )
+    tv.add_argument("path", nargs="?", default=".", help="Training repo checkout (default: .)")
+    tv.add_argument("--write", action="store_true",
+                    help="Regenerate ONLY the devcontainer.json secrets section from the declaration")
+
     if _HAS_ARGCOMPLETE:
         argcomplete.autocomplete(parser)
 
@@ -254,6 +263,8 @@ def main():
         from sync.commands.generate_json import run
     elif args.command == "check-delivery":
         from sync.commands.check_delivery import run
+    elif args.command == "training-variables":
+        from sync.commands.training_variables import run
     else:
         parser.print_help()
         sys.exit(1)

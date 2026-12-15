@@ -258,6 +258,64 @@ tokens:
 
 Tokens expire after 4 hours (the session TTL). Outside the app (Codespaces, local) nothing is minted: provide the same variables as secrets or in `.devcontainer/.env`.
 
+### Training variables: values a person assigns, never minted
+
+Some trainings need a value nobody can mint: a workshop dispenser URL, a room password.
+Declare them in the **same** `dt-tokens.yaml`, under `variables:`, next to `tokens:`.
+
+```yaml title=".devcontainer/yaml/dt-tokens.yaml"
+variables:
+  - env_var: WORKSHOP_DISPENSER_URL
+    source: assigned          # the only value: minted tokens stay under tokens:
+    secret: false             # plain: writers and trainers can read the value
+    required: true            # default true
+    description: Dispenser endpoint (advanced track).
+    documentationUrl: https://dynatrace-wwse.github.io/<repo>/00-setup/
+  - env_var: WORKSHOP_ROOM_PASSWORD
+    source: assigned
+    secret: true              # write-only: never shown again once saved, masked in logs
+    required: true
+    description: Room password. Rotate per event.
+```
+
+| Field | Meaning |
+|---|---|
+| `env_var` | Required. `^[A-Z][A-Z0-9_]{2,63}$`. Names Orbital or the framework write themselves are refused: `DT_*`, `ORBITAL_*`, `TK_*`, `GITHUB_*`, `CODESPACE*`, `FRAMEWORK_*`, `GH_*`, `AWS_*`, `KUBE*`, `K8S_*`, `OTEL_*`, `PATH`, `HOME`, … At most 16 per training. |
+| `source` | `assigned` (the default and the only value). |
+| `secret` | `false` (default): the value is visible to writers and trainers. `true`: write-only and encrypted, masked in job logs. |
+| `required` | `true` (default): a missing value is an **ERROR** at start. `false`: a warning. |
+| `description`, `documentationUrl` | Shown in the Orbital pop-up and in the Codespaces secrets prompt. One line; the URL must be `https://`. |
+
+The block is parsed **strictly**: an unknown key (`requred:`), a wrong type or a reserved
+name is an error, never a silent fallback to "no variables".
+
+**Where the values come from.**
+
+- **Orbital (workshops, self-service, nightly test):** an org admin sets the value once in
+  Orbital → Content Service → Trainings → **Variables**; a trainer can override it for one
+  workshop in the workshop editor. The workshop override wins over the org value. Orbital
+  writes the value into the environment's `.devcontainer/.env`. Custom/imported trainings
+  have no org values: workshop overrides only.
+- **GitHub Codespaces:** Codespaces never reads `dt-tokens.yaml`. The names are mirrored into
+  the `"secrets"` section of `devcontainer.json`, so Codespaces prompts for them; set them as
+  Codespaces secrets for the repository.
+
+**A missing value never stops the start.** The environment comes up, and
+`checkTrainingVariables` (called by `finalizePostCreation`) prints an **ERROR** naming the
+variable and where to set it; the terminal greeting repeats it while the value is still
+missing. Nothing prints a value.
+
+**Keep devcontainer.json in step.** Only the `"secrets"` section is generated, and only the
+declared names in it: every other entry, and every other line of `devcontainer.json`, is
+yours.
+
+```bash
+sync training-variables .            # exit 1 when the block is invalid or the mirror drifted
+sync training-variables . --write    # regenerate ONLY the declared entries of "secrets"
+```
+
+`sync validate` runs the same check for every registered repo.
+
 ### DynaKube configuration: defaults and repo override
 
 The DynaKube is not a committed manifest. `generateDynakube` builds it at run time into `.devcontainer/yaml/gen/dynakube.yaml` (gitignored) from two flat YAML files:
