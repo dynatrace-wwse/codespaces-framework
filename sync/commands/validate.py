@@ -88,6 +88,9 @@ def _validate_local(repo_entry, repo_path):
     # Verify the declared delivery block (ENH-152)
     _validate_delivery(path)
 
+    # Verify the declared training variables (brief 445)
+    _validate_training_variables(path)
+
 
 # Deploy functions that consume Dynatrace credentials (DT_OPERATOR_TOKEN) at
 # runtime. A post-create.sh that calls any of these MUST first declare the
@@ -181,6 +184,24 @@ def _validate_delivery(path):
             f"  ✅ delivery: {effective['availability']}, tenancy {effective['tenancy']}, "
             f"shared infra {'yes' if effective['sharedInfra'] else 'no'}"
         )
+
+
+def check_training_variables(path):
+    """(variables, issues) for a training's `variables:` block (brief 445): strict
+    parse of dt-tokens.yaml plus drift against devcontainer.json `secrets`."""
+    from sync.core.training_vars import check_repo
+
+    return check_repo(path)
+
+
+def _validate_training_variables(path):
+    variables, issues = check_training_variables(path)
+    if issues:
+        print(f"  ❌ training variables: {len(issues)} issue(s) — sync training-variables --write")
+        for issue in issues:
+            print(f"    ❌ {issue}")
+    elif variables:
+        print(f"  ✅ training variables: {', '.join(v.env_var for v in variables)}")
 
 
 def _validate_docs(repo_entry, path):

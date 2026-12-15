@@ -232,6 +232,26 @@ printOrbitalGreeting(){
 }
 
 
+# Training variables still missing (brief 445). checkTrainingVariables wrote the NAMES
+# at creation; a name whose value has arrived since is not shown. Never prints a value.
+printTrainingVariablesError(){
+  local f="${HOME}/.cache/dt-framework/training-vars-missing" name value missing=()
+  [ -s "$f" ] || return 0
+  while read -r name; do
+    [[ "$name" =~ ^[A-Z][A-Z0-9_]{2,63}$ ]] || continue
+    value="$(eval "printf '%s' \"\${$name:-}\"" 2>/dev/null)"
+    [ -n "$value" ] || missing+=("$name")
+  done < "$f"
+  [ ${#missing[@]} -gt 0 ] || return 0
+  echo -e "  ${RED}ERROR: this training needs ${missing[*]}, which is not set.${RESET}"
+  if [ "${INSTANTIATION_TYPE:-}" = "orbital" ]; then
+    echo -e "  ${NORMAL}An org admin sets it in Orbital (Content Service → Trainings → Variables), or a trainer overrides it in the workshop editor.${RESET}"
+  else
+    echo -e "  ${NORMAL}Set it as a Codespaces secret for this repository (or in .devcontainer/.env locally) and rebuild.${RESET}"
+  fi
+}
+
+
 # ── Dispatch ──────────────────────────────────────────────────────────────────
 # Orbital (the Dynatrace Enablement App) gets its own minimal greeting: the
 # learner is inside an app tab, so the GitHub URLs, the app URL, the slot
@@ -253,6 +273,7 @@ printOrbitalGreeting(){
 case "${INSTANTIATION_TYPE:-}" in
   orbital)
     printOrbitalGreeting
+    printTrainingVariablesError
     ;;
   *)
     printDynatraceLogo
@@ -260,5 +281,6 @@ case "${INSTANTIATION_TYPE:-}" in
     printCodespacesInformation
     printApplications
     printCodespacesVerification
+    printTrainingVariablesError
     ;;
 esac

@@ -3083,7 +3083,7 @@ variablesNeeded() {
   # Summary
   if [ ${#missing_required[@]} -gt 0 ]; then
     printError "Missing required variables: ${missing_required[*]}"
-    printError "Set them in your Codespaces secrets or in .devcontainer/.env file"
+    printError "$(_variableSetHint)"
   fi
 
   if [ ${#missing_optional[@]} -gt 0 ]; then
@@ -3091,6 +3091,72 @@ variablesNeeded() {
   fi
 
   return $has_errors
+}
+
+_variableSetHint() {
+  # Where a missing variable is set, for the runtime this container is in (brief 445).
+  # Names the place only; never reads or prints a value.
+  if [ -n "${ORBITAL_JOB_ID:-}" ] || [ "${INSTANTIATION_TYPE:-}" = "orbital" ]; then
+    echo "Set it in Orbital: an org admin sets it under Content Service → Trainings → Variables, or a trainer overrides it in the workshop editor (Training variables). Then start a new environment."
+  elif [ -n "${CODESPACES:-}" ] || [ -n "${CODESPACE_NAME:-}" ]; then
+    echo "Set it as a Codespaces secret for this repository (GitHub → Settings → Codespaces → Secrets), then rebuild the codespace."
+  else
+    echo "Set it in .devcontainer/.env (local) or as a Codespaces secret, then rebuild the container."
+  fi
+}
+
+_trainingVariablesDeclared() {
+  # Prints "NAME required" per variable declared in the repo's dt-tokens.yaml
+  # `variables:` block (required is true|false, default true). Only the REPO file is
+  # read: the framework default declares no variables. The strict schema check is
+  # `sync training-variables` in CI and Orbital's parser at launch; this reader only
+  # needs the names and the required flag, and never sees a value.
+  local file="${1:-$REPO_PATH/.devcontainer/yaml/dt-tokens.yaml}"
+  [ -f "$file" ] || return 0
+  awk '
+    function flush() { if (name != "") print name, req; name=""; req="true" }
+    /^variables:[[:space:]]*(#.*)?$/ { inblk=1; req="true"; next }
+    inblk && /^[^[:space:]#-]/ { flush(); inblk=0 }
+    !inblk { next }
+    /^[[:space:]]*-[[:space:]]*env_var:/ || /^[[:space:]]*-[[:space:]]/ { flush() }
+    /env_var:/ { v=$0; sub(/.*env_var:[[:space:]]*/, "", v); sub(/[[:space:]]*#.*/, "", v); gsub(/["'\''[:space:]]/, "", v); name=v }
+    /^[[:space:]]*-?[[:space:]]*required:/ { v=$0; sub(/.*required:[[:space:]]*/, "", v); sub(/[[:space:]]*#.*/, "", v); gsub(/[[:space:]]/, "", v); req=(v=="false" ? "false" : "true") }
+    END { if (inblk) flush() }
+  ' "$file"
+}
+
+TRAINING_VARS_STATE="${HOME}/.cache/dt-framework/training-vars-missing"
+
+checkTrainingVariables() {
+  # Reports every variable the training declares (dt-tokens.yaml `variables:`) that
+  # has no value in this container. Owner decision D4 (2026-12-15): a missing value
+  # NEVER stops the start — the environment comes up and the learner gets a clear
+  # ERROR naming the variable and where to set it. Values are never printed.
+  # Writes the missing NAMES (no values) to $TRAINING_VARS_STATE for the greeting.
+  local name req value missing_req=() missing_opt=()
+  mkdir -p "$(dirname "$TRAINING_VARS_STATE")" 2>/dev/null
+  : > "$TRAINING_VARS_STATE" 2>/dev/null
+  while read -r name req; do
+    [ -n "$name" ] || continue
+    value="$(eval "printf '%s' \"\${$name:-}\"" 2>/dev/null)"
+    if [ -n "$value" ]; then
+      printInfo "Training variable $name is set"
+      continue
+    fi
+    if [ "$req" = "false" ]; then
+      printWarn "Training variable $name is not set (optional)"
+      missing_opt+=("$name")
+    else
+      printError "ERROR: training variable $name is required but not set"
+      missing_req+=("$name")
+      echo "$name" >> "$TRAINING_VARS_STATE" 2>/dev/null
+    fi
+  done < <(_trainingVariablesDeclared)
+  if [ ${#missing_req[@]} -gt 0 ]; then
+    printError "ERROR: missing training variables: ${missing_req[*]} — the parts of the training that need them will not work."
+    printError "$(_variableSetHint)"
+  fi
+  return 0
 }
 
 validateSaveCredentials() {
@@ -7316,7 +7382,7 @@ finalizePostCreation(){
       # Testing finished. Destroy the codespace
       gh codespace delete --codespace "$CODESPACE_NAME" --force
   else
-      
+      checkTrainingVariables
       verifyContainerCreation
       postCodespaceTracker
   fi

@@ -44,6 +44,7 @@ bats .devcontainer/test/unit/ --tap
 | File | Area |
 |---|---|
 | `test_env_management.bats` | `.env` handling, `variablesNeeded`, environment parsing/export |
+| `test_training_variables.bats` | `checkTrainingVariables`: dt-tokens.yaml `variables:` read, missing → ERROR without stopping the start, environment-aware hint, greeting line (brief 445) |
 | `test_dynakube.bats` | Dynakube manifest generation and mode selection |
 | `test_ingress.bats` | nginx ingress rules, magic-DNS hosts, app registry |
 | `test_cluster_engine.bats` | `CLUSTER_ENGINE` routing between K3d and Kind |
