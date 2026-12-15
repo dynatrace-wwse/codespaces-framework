@@ -15,7 +15,7 @@ from pathlib import Path
 
 from sync.core.training_vars import (
     DEVCONTAINER_FILE, TrainingVariablesInvalid, check_repo, load_repo_variables,
-    write_secrets,
+    write_prompt_section,
 )
 
 
@@ -33,7 +33,7 @@ def run(args):
         if variables and dc.is_file():
             before = dc.read_text()
             try:
-                after = write_secrets(before, variables)
+                after = write_prompt_section(before, variables)
             except ValueError as exc:
                 print(f"x training variables: {exc}")
                 sys.exit(1)

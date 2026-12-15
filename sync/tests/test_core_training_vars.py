@@ -114,8 +114,8 @@ def test_no_repo_file_is_no_variables(tmp_path):
 
 def test_framework_devcontainer_secrets_are_found():
     text = FRAMEWORK_DC.read_text()
-    secrets = tv.read_secrets(text)
-    assert "DT_ENVIRONMENT" in secrets and "DT_OPERATOR_TOKEN" in secrets
+    prompts = tv.read_prompt_section(text)
+    assert "DT_ENVIRONMENT" in prompts and "DT_OPERATOR_TOKEN" in prompts
 
 
 def test_drift_detected_then_write_fixes_only_the_section(tmp_path):
@@ -125,27 +125,27 @@ def test_drift_detected_then_write_fixes_only_the_section(tmp_path):
 
     dc = tmp_path / tv.DEVCONTAINER_FILE
     before = dc.read_text()
-    after = tv.write_secrets(before, vs)
-    s, e, _ = tv.find_secrets_section(before)
-    s2, e2, _ = tv.find_secrets_section(after)
+    after = tv.write_prompt_section(before, vs)
+    s, e, _ = tv.find_prompt_section(before)
+    s2, e2, _ = tv.find_prompt_section(after)
     # Everything outside the section is byte-identical — comments included.
     assert after[:s2] == before[:s] and after[e2:] == before[e:]
-    secrets = tv.read_secrets(after)
+    prompts = tv.read_prompt_section(after)
     # Author's entries kept, declared ones added.
-    assert "DT_ENVIRONMENT" in secrets and "DT_INGEST_TOKEN" in secrets
-    assert secrets["WORKSHOP_ROOM_PASSWORD"] == {"description": "Room password. Rotate per event."}
-    assert secrets["WORKSHOP_DISPENSER_URL"]["documentationUrl"] == "https://example.invalid/00-setup/"
+    assert "DT_ENVIRONMENT" in prompts and "DT_INGEST_TOKEN" in prompts
+    assert prompts["WORKSHOP_ROOM_PASSWORD"] == {"description": "Room password. Rotate per event."}
+    assert prompts["WORKSHOP_DISPENSER_URL"]["documentationUrl"] == "https://example.invalid/00-setup/"
     dc.write_text(after)
     assert tv.check_repo(tmp_path) == (vs, [])
     # Idempotent.
-    assert tv.write_secrets(after, vs) == after
+    assert tv.write_prompt_section(after, vs) == after
 
 
 def test_changed_description_is_drift(tmp_path):
     _repo(tmp_path)
     dc = tmp_path / tv.DEVCONTAINER_FILE
     vs = tv.load_repo_variables(tmp_path)
-    dc.write_text(tv.write_secrets(dc.read_text(), vs))
+    dc.write_text(tv.write_prompt_section(dc.read_text(), vs))
     (tmp_path / tv.TOKENS_FILE).write_text(GOOD.replace("Rotate per event.", "Rotate."))
     _, issues = tv.check_repo(tmp_path)
     assert issues == ["WORKSHOP_ROOM_PASSWORD: devcontainer.json secrets entry differs "
@@ -155,20 +155,20 @@ def test_changed_description_is_drift(tmp_path):
 def test_section_inserted_when_absent(tmp_path):
     text = '{\n  // author comment\n  "name": "x", // trailing\n  "image": "y"\n}\n'
     vs = tv.parse_variables(yaml.safe_load(GOOD))
-    out = tv.write_secrets(text, vs)
+    out = tv.write_prompt_section(text, vs)
     assert out.startswith('{\n  // author comment\n  "name": "x", // trailing\n  "image": "y",')
-    assert set(tv.read_secrets(out)) == {"WORKSHOP_DISPENSER_URL", "WORKSHOP_ROOM_PASSWORD"}
-    assert tv.write_secrets(out, vs) == out
+    assert set(tv.read_prompt_section(out)) == {"WORKSHOP_DISPENSER_URL", "WORKSHOP_ROOM_PASSWORD"}
+    assert tv.write_prompt_section(out, vs) == out
 
 
 def test_nested_secrets_key_is_not_the_section():
     text = '{"customizations": {"secrets": {"A": 1}}, "name": "x"}'
-    assert tv.read_secrets(text) == {}
+    assert tv.read_prompt_section(text) == {}
 
 
 def test_secrets_word_inside_a_string_or_comment_is_ignored():
     text = '{"name": "secrets", /* "secrets": {"X":{}} */ "secrets": {"DT_A": {"description": "d"}}}'
-    assert tv.read_secrets(text) == {"DT_A": {"description": "d"}}
+    assert tv.read_prompt_section(text) == {"DT_A": {"description": "d"}}
 
 
 # ── command ─────────────────────────────────────────────────────────────────

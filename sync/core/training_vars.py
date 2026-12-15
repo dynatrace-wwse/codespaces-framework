@@ -72,7 +72,7 @@ class TrainingVariable:
     documentation_url: str = ""
     source: str = "assigned"
 
-    def secrets_entry(self) -> dict:
+    def prompt_entry(self) -> dict:
         """The devcontainer.json `secrets` entry Codespaces prompts with."""
         entry = {"description": self.description or self.env_var}
         if self.documentation_url:
@@ -201,7 +201,7 @@ def _scan(text: str):
         i += 1
 
 
-def find_secrets_section(text: str):
+def find_prompt_section(text: str):
     """(value_start, value_end) of the root object's `"secrets"` value — the span
     from its `{` to its matching `}` inclusive — or None when there is none.
     Also returns the root object's closing brace index as the third element."""
@@ -225,12 +225,12 @@ def find_secrets_section(text: str):
         if c in "{[":
             if depth == 1 and want_value and c == "{" and start is None:
                 start = i
-                secrets_depth = depth + 1
+                section_depth = depth + 1
             depth += 1
             continue
         if c in "}]":
             depth -= 1
-            if start is not None and depth == secrets_depth - 1 and c == "}" \
+            if start is not None and depth == section_depth - 1 and c == "}" \
                     and want_value:
                 return start, i + 1, None
             if depth == 0:
@@ -249,10 +249,10 @@ def _loads_jsonc(fragment: str):
     return json.loads(cleaned)
 
 
-def read_secrets(text: str) -> dict | None:
+def read_prompt_section(text: str) -> dict | None:
     """The parsed `"secrets"` object, {} when the key is absent, None when the
     file has no root object or the section is not valid JSON(C)."""
-    found = find_secrets_section(text)
+    found = find_prompt_section(text)
     if found is None:
         return None
     s, e, _ = found
@@ -265,43 +265,43 @@ def read_secrets(text: str) -> dict | None:
     return val if isinstance(val, dict) else None
 
 
-def drift(variables: list[TrainingVariable], secrets: dict) -> list[str]:
+def drift(variables: list[TrainingVariable], prompts: dict) -> list[str]:
     """Declared variables whose secrets entry is missing or differs."""
     out = []
     for v in variables:
-        got = secrets.get(v.env_var)
+        got = prompts.get(v.env_var)
         if got is None:
             out.append(f"{v.env_var}: missing from devcontainer.json secrets")
-        elif got != v.secrets_entry():
+        elif got != v.prompt_entry():
             out.append(f"{v.env_var}: devcontainer.json secrets entry differs from "
                        "dt-tokens.yaml (description / documentationUrl)")
     return out
 
 
-def _render(secrets: dict, indent: str) -> str:
-    body = json.dumps(secrets, indent=2, ensure_ascii=False)
+def _render(prompts: dict, indent: str) -> str:
+    body = json.dumps(prompts, indent=2, ensure_ascii=False)
     return body.replace("\n", "\n" + indent)
 
 
-def write_secrets(text: str, variables: list[TrainingVariable]) -> str:
+def write_prompt_section(text: str, variables: list[TrainingVariable]) -> str:
     """`text` with ONLY the `"secrets"` section changed: declared variables set to
     their generated entry, every other entry kept. Adds the section when absent.
     Raises ValueError when the file has no root object or an unreadable section."""
-    found = find_secrets_section(text)
+    found = find_prompt_section(text)
     if found is None:
         raise ValueError("devcontainer.json has no root object")
     s, e, root_close = found
     if s is not None:
-        current = read_secrets(text)
+        current = read_prompt_section(text)
         if current is None:
             raise ValueError("devcontainer.json secrets section is not valid JSON")
         merged = dict(current)
         for v in variables:
-            merged[v.env_var] = v.secrets_entry()
+            merged[v.env_var] = v.prompt_entry()
         line_start = text.rfind("\n", 0, s) + 1
         indent = re.match(r"[ \t]*", text[line_start:]).group(0)
         return text[:s] + _render(merged, indent) + text[e:]
-    merged = {v.env_var: v.secrets_entry() for v in variables}
+    merged = {v.env_var: v.prompt_entry() for v in variables}
     if not merged:
         return text
     # Insert before the root's closing brace; add a comma after the last member
@@ -330,7 +330,7 @@ def check_repo(repo_path) -> tuple[list[TrainingVariable], list[str]]:
     dc = Path(repo_path) / DEVCONTAINER_FILE
     if not dc.is_file():
         return variables, [f"{DEVCONTAINER_FILE} missing"]
-    secrets = read_secrets(dc.read_text())
-    if secrets is None:
+    prompts = read_prompt_section(dc.read_text())
+    if prompts is None:
         return variables, [f"{DEVCONTAINER_FILE}: could not read the secrets section"]
-    return variables, drift(variables, secrets)
+    return variables, drift(variables, prompts)
