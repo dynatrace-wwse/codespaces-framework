@@ -7905,6 +7905,83 @@ fi
 # it writes ORBITAL_SHARED_ROLE=shared into that job's .env and into no other
 # (orbital shared/shared_seat.py env_lines). Exact match on purpose — unset,
 # "learner", "true" or "1" is a learner/trainer seat or a Codespace and never
+# ── applyTenantManifest (brief 466) ─────────────────────────────────────────────────────────
+# Seat-time half of a training's .devcontainer/tenant.yaml: the `extension` items (mode apply),
+# installed with THIS seat's own DT_DTCTL_TOKEN. No creation-time credential holds
+# extensions:definitions:write and none is widened; this is the path ME's
+# ensurePostgresExtension proved. Other item types are Orbital's (tenant creation log).
+# Same call sequence as Orbital's tenant_apply._extension: GET; present => nothing; else POST
+# (pinned ?version=, a 404 falls back to the newest the tenant offers); read back.
+# One line per item: "tenant-setup <id>: OK|FAIL|not applied: <why>". Never fatal, never prints a token.
+# No file, no python3/PyYAML, no DT_ENVIRONMENT/DT_DTCTL_TOKEN => says so and returns 0.
+applyTenantManifest() {
+  local file="${1:-${REPO_PATH:-.}/.devcontainer/tenant.yaml}" rows id name want
+  [ -f "$file" ] || return 0
+  if ! python3 -c 'import yaml' 2>/dev/null; then
+    printWarn "tenant-setup: not applied: no PyYAML to read $file"; return 0
+  fi
+  rows="$(python3 - "$file" <<'TMPARSE'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])) or {}
+for it in (d.get("items") or []) if isinstance(d, dict) else []:
+    if isinstance(it, dict) and it.get("type") == "extension" and it.get("mode", "apply") == "apply":
+        print("\t".join([str(it.get("id", "")), str(it.get("name", "")), str(it.get("version", "latest"))]))
+TMPARSE
+)" || { printWarn "tenant-setup: not applied: $file is not readable YAML"; return 0; }
+  [ -n "$rows" ] || return 0
+  if [ -z "${DT_ENVIRONMENT:-}" ] || [ -z "${DT_DTCTL_TOKEN:-}" ]; then
+    printWarn "tenant-setup: not applied: no DT_ENVIRONMENT / DT_DTCTL_TOKEN in this seat"; return 0
+  fi
+  while IFS=$'\t' read -r id name want; do
+    [ -n "$name" ] || continue
+    _tmExt "$id" "$name" "$want"
+  done <<<"$rows"
+  return 0
+}
+
+# _tmCall METHOD PATH — one platform call with the seat token (header via fd, never argv);
+# prints the body, then the HTTP code on a last line.
+_tmCall() {
+  curl -s --max-time 60 -X "$1" -w '\n%{http_code}' \
+    -H @<(printf 'Authorization: Bearer %s\n' "$DT_DTCTL_TOKEN") "${DT_ENVIRONMENT%/}$2"
+}
+
+_tmExt() {
+  local id="$1" name="$2" want="$3" base="/platform/extensions/v2/extensions" r code have
+  r="$(_tmCall GET "$base/$name")"; code="${r##*$'\n'}"
+  have="$(printf '%s' "${r%$'\n'*}" | jq -r '.items[]?.version' 2>/dev/null | sort -V | tail -n1)"
+  if [ "$code" = 200 ] && [ -n "$have" ] && { [ "$want" = latest ] || \
+       printf '%s' "${r%$'\n'*}" | jq -e --arg v "$want" '[.items[]?.version]|index($v)' >/dev/null 2>&1; }; then
+    printInfo "tenant-setup $id: OK: $name present at $have (nothing installed)"; return 0
+  fi
+  if [ "$code" != 200 ] && [ "$code" != 404 ]; then
+    if [ "$code" = 403 ]; then
+      printWarn "tenant-setup $id: not applied: HTTP 403, this seat's token cannot read extensions (Hub > $name > Install)"
+    else
+      printWarn "tenant-setup $id: FAIL: could not read $name (HTTP $code)"
+    fi
+    return 0
+  fi
+  local q=""; [ "$want" = latest ] || q="?version=$want"
+  r="$(_tmCall POST "$base/$name$q")"; code="${r##*$'\n'}"
+  if [ "$code" = 404 ] && [ -n "$q" ]; then
+    printInfo "tenant-setup $id: $want not offered by the tenant: installing the newest it offers"
+    r="$(_tmCall POST "$base/$name")"; code="${r##*$'\n'}"
+  fi
+  if [ "$code" = 403 ]; then
+    printWarn "tenant-setup $id: not applied: HTTP 403, needs extensions:definitions:write (Hub > $name > Install)"; return 0
+  fi
+  if [ "${code:0:1}" != 2 ]; then printWarn "tenant-setup $id: FAIL: install refused (HTTP $code)"; return 0; fi
+  r="$(_tmCall GET "$base/$name")"; code="${r##*$'\n'}"
+  have="$(printf '%s' "${r%$'\n'*}" | jq -r '.items[]?.version' 2>/dev/null | sort -V | tail -n1)"
+  if [ "$code" = 200 ] && [ -n "$have" ]; then
+    printInfo "tenant-setup $id: OK: installed $name $have; undo = DELETE $base/$name?version=$have"
+  else
+    printWarn "tenant-setup $id: FAIL: $name not present after install (HTTP $code)"
+  fi
+  return 0
+}
+
 # loads it.
 if [ "${ORBITAL_SHARED_ROLE:-}" = "shared" ] && \
    [ -f "$REPO_PATH/.devcontainer/util/workshop-my-functions.sh" ]; then

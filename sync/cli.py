@@ -206,6 +206,13 @@ def main():
     )
     cd.add_argument("path", nargs="?", default=".", help="Training repo checkout (default: .)")
 
+    # check-tenant (brief 466)
+    ct = subparsers.add_parser(
+        "check-tenant",
+        help="Check a training repo's .devcontainer/tenant.yaml; exit 1 when invalid",
+    )
+    ct.add_argument("path", nargs="?", default=".", help="Training repo checkout (default: .)")
+
     # training-variables (brief 445)
     tv = subparsers.add_parser(
         "training-variables",
@@ -263,6 +270,8 @@ def main():
         from sync.commands.generate_json import run
     elif args.command == "check-delivery":
         from sync.commands.check_delivery import run
+    elif args.command == "check-tenant":
+        from sync.commands.check_tenant import run
     elif args.command == "training-variables":
         from sync.commands.training_variables import run
     else:
