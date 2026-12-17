@@ -26,6 +26,9 @@ with no file touches nothing. This module is the schema + validator; it applies 
         type: requires                   # CHECK only, never widens anything
         permission: rum:frontends:write
 
+``launchpad: {welcome: "…"}`` is optional (brief 468): the welcome line of the home launchpad, plain text 1-120
+chars; with it ``items`` may be empty or absent. Read it with ``launchpad_welcome(resolve(text))``.
+
 ``mode`` is ``apply`` (default) or ``check`` (verify only, never write). ``requires`` is always check.
 Unknown keys, bad values, duplicate ids and a missing ``version`` make the file INVALID, never defaulted.
 ``required_permissions`` lists what applying the manifest needs, so the delta against today's
@@ -95,12 +98,17 @@ def check(data: Any) -> tuple[list[dict], list[str]]:
     if not isinstance(data, dict):
         return [], ["tenant.yaml must be a mapping with version and items"]
     for k in data:
-        if k not in ("version", "items"):
-            issues.append(f"unknown key {k!r} (allowed: version, items)")
+        if k not in ("version", "items", "launchpad"):
+            issues.append(f"unknown key {k!r} (allowed: version, items, launchpad)")
     if data.get("version") != VERSION:
         issues.append(f"version must be {VERSION}")
+    has_lp = "launchpad" in data
+    if has_lp:
+        issues += _check_launchpad(data["launchpad"])
     raw = data.get("items")
-    if not isinstance(raw, list) or not raw:
+    if raw is None and has_lp:
+        return [], issues                      # a manifest that only sets the launchpad text
+    if not isinstance(raw, list) or (not raw and not has_lp):
         return [], issues + ["items must be a non-empty list"]
     items, seen = [], set()
     for n, it in enumerate(raw):
@@ -136,6 +144,21 @@ def check(data: Any) -> tuple[list[dict], list[str]]:
         issues += _check_values(where, typ, it)
         items.append({**it, "mode": "check" if typ == "requires" else mode})
     return items, issues
+
+
+WELCOME_MAX = 120
+
+
+def _check_launchpad(lp: Any) -> list[str]:
+    if not isinstance(lp, dict):
+        return ["launchpad must be a mapping (only welcome is allowed)"]
+    out = [f"launchpad: unknown key {k!r} (allowed: welcome)" for k in lp if k != "welcome"]
+    w = lp.get("welcome")
+    if "welcome" not in lp:
+        out.append("launchpad.welcome is required")
+    elif not isinstance(w, str) or not w.strip() or len(w) > WELCOME_MAX or any(ord(c) < 32 for c in w):
+        out.append(f"launchpad.welcome must be plain text, 1-{WELCOME_MAX} characters, one line")
+    return out
 
 
 def _check_values(where: str, typ: str, it: dict) -> list[str]:
@@ -194,14 +217,30 @@ def required_permissions(items: list[dict]) -> list[str]:
 def resolve(text: str | None) -> dict:
     """Wire shape: ``{status: absent|valid|invalid, items, issues, permissions}``. Absent = touch nothing."""
     if text is None:
-        return {"status": "absent", "items": [], "issues": [], "permissions": []}
+        return {"status": "absent", "items": [], "issues": [], "permissions": [], "launchpad": {}}
     try:
         items, issues = check(parse(text))
     except TenantManifestError as e:
-        return {"status": "invalid", "items": [], "issues": [str(e)], "permissions": []}
+        return {"status": "invalid", "items": [], "issues": [str(e)], "permissions": [], "launchpad": {}}
     if issues:
-        return {"status": "invalid", "items": [], "issues": issues, "permissions": []}
-    return {"status": "valid", "items": items, "issues": [], "permissions": required_permissions(items)}
+        return {"status": "invalid", "items": [], "issues": issues, "permissions": [], "launchpad": {}}
+    lp = data_lp(text)
+    return {"status": "valid", "items": items, "issues": [], "permissions": required_permissions(items),
+            "launchpad": lp}
+
+
+def data_lp(text: str) -> dict:
+    """The validated launchpad mapping of an already-valid file, else {}."""
+    d = parse(text)
+    return dict(d["launchpad"]) if isinstance(d, dict) and isinstance(d.get("launchpad"), dict) else {}
+
+
+def launchpad_welcome(resolved: dict | None) -> str:
+    """The welcome line of a ``resolve()`` answer; "" when absent or the file is invalid
+    (invalid never falls back to anything else: the caller keeps its own default)."""
+    if not resolved or resolved.get("status") != "valid":
+        return ""
+    return str((resolved.get("launchpad") or {}).get("welcome") or "")
 
 
 def check_repo(path: str = ".") -> dict:

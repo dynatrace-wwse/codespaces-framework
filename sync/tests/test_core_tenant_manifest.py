@@ -92,6 +92,29 @@ def test_check_mode_items_need_no_permission():
     assert tm.required_permissions(items) == []
 
 
+def test_launchpad_welcome_optional_and_accessor():
+    only = "version: 1\nlaunchpad:\n  welcome: Welcome to Perform 2027\n"
+    r = tm.resolve(only)
+    assert r["status"] == "valid" and r["items"] == [] and tm.launchpad_welcome(r) == "Welcome to Perform 2027"
+    both = tm.resolve(OK + "launchpad:\n  welcome: Hi\n")
+    assert both["status"] == "valid" and len(both["items"]) == 4 and tm.launchpad_welcome(both) == "Hi"
+    assert tm.launchpad_welcome(tm.resolve(OK)) == "" and tm.launchpad_welcome(tm.resolve(None)) == ""
+    assert tm.launchpad_welcome(None) == ""
+
+
+@pytest.mark.parametrize("lp", [
+    "launchpad: {welcome: ''}", "launchpad: {welcome: 5}", "launchpad: {title: x}", "launchpad: {}",
+    "launchpad: x", "launchpad: {welcome: '" + "a" * 121 + "'}", 'launchpad: {welcome: "a\\nb"}'])
+def test_invalid_launchpad_is_invalid_and_never_defaults(lp):
+    r = tm.resolve(f"version: 1\n{lp}\n")
+    assert r["status"] == "invalid" and tm.launchpad_welcome(r) == ""
+
+
+def test_neither_items_nor_launchpad_is_still_invalid():
+    assert tm.resolve("version: 1\n")["status"] == "invalid"
+    assert tm.resolve("version: 1\nitems: []\n")["status"] == "invalid"
+
+
 def test_check_repo_absent_valid_invalid(tmp_path):
     assert tm.check_repo(str(tmp_path))["status"] == "absent"
     (tmp_path / ".devcontainer").mkdir()
