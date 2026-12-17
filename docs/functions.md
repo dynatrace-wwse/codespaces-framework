@@ -806,6 +806,12 @@ not export to Dynatrace, or `deployAstroshop`, whose collector ships inside that
 
 ---
 
+## Tenant manifest
+
+| Function | What it does |
+|---|---|
+| `applyTenantManifest [file]` | Installs the `extension` items of `.devcontainer/tenant.yaml` (default path) with the seat's own `DT_DTCTL_TOKEN`: GET, install if absent (pinned version, falls back to the newest the tenant offers), read back. One `tenant-setup <id>: OK\|FAIL\|not applied: <why>` line per item. Never fatal, never prints a token; no file, no PyYAML or no seat credential → says so and returns 0. Other item types are applied by Orbital at tenant creation — see [Dynatrace integration](dynatrace-integration.md#what-a-training-needs-on-its-tenant-devcontainertenantyaml-framework-1280). Framework ≥ 1.28.0. |
+
 ## Lab Step Checks & Solution Helpers
 
 Checks for a lesson's `shell-verification` blocks and helpers for its `LAB_SOLUTION` commands. They used to live in each repo's `my_functions.sh` (enablement-kubernetes-101, enablement-app-training-template); since 1.12.0 every repo gets them from the framework.

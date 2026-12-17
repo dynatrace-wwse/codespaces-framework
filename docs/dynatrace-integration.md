@@ -388,6 +388,60 @@ and its spans arrived under the session's cluster name. amd64: untested locally.
 Now, let's say you want to undeploy the Dynakubes, there is a comfort function for you to do so, just type `undeployDynakubes` and this will undeploy the Dynakubes. For changing the monitoring mode to `ApplicationMonitoring` just type `deployApplicationMonitoring` and this will deploy the Application Monitoring mode in the cluster.
 
 
+## What a training needs on its tenant — `.devcontainer/tenant.yaml` (framework ≥ 1.28.0)
+
+A training declares, in its own repo, what the Dynatrace tenant its learners work in must have.
+Orbital applies **only** what is listed, and only to tenants of that training's workshops — never a
+global default. No file = nothing is applied.
+
+```yaml
+version: 1
+launchpad:
+  welcome: "Welcome to Perform 2027"   # optional: greeting on a factory tenant's home launchpad
+items:                                  # optional
+  - id: assist
+    type: settings                      # upsert only the declared fields of one settings object
+    schemaId: service:davis.copilot.datamining-blocklist
+    scope: environment
+    value: {enableCopilot: true, enableAgenticAi: true, piiBlockingEnabled: true}
+  - id: postgres-ext
+    type: extension                     # Hub extension, pinned or `latest`
+    name: com.dynatrace.extension.postgres
+    version: 3.3.2
+  - id: aws-conn
+    type: cloud_connection              # `mode: check` = verify only, the learner creates it
+    provider: aws
+    step: learner
+    mode: check
+```
+
+Who applies what, and where to read the result:
+
+| Item | Applied by | When | Log |
+|---|---|---|---|
+| `settings`, `app`, `requires`, `cloud_connection` (check) | Orbital, with the factory env bearer | at tenant creation | trainer's workshop → **Environments → Log · setup** (`tenant-setup` lines) |
+| `extension` | `applyTenantManifest` in the training's `post-create.sh`, with the **seat's own** `DT_DTCTL_TOKEN` | when the learner's environment is created | the seat's post-create output (`tenant-setup <id>: OK\|FAIL\|not applied`) |
+| `launchpad.welcome` | Orbital → the app's `writeHome` | when the factory home launchpad is written | Orbital journal `FACTORY-LAUNCHPAD` |
+
+Extensions are seat-time on purpose: no credential at tenant creation holds
+`extensions:definitions:write`, and none is widened to make it pass — Orbital's creation log says
+`not applied: no credential with extensions:definitions:write` for them, which is expected.
+
+Add it to a training:
+
+1. Pin the framework to **1.28.0** or newer (`FRAMEWORK_VERSION` in `.devcontainer/util/source_framework.sh`).
+2. Write `.devcontainer/tenant.yaml`; validate it with `sync check-tenant ../<repo>` (an invalid
+   file fails, nothing is silently dropped).
+3. If it has `extension` items, call `applyTenantManifest` from `.devcontainer/post-create.sh`.
+
+The banner on a factory tenant's launchpad is the **first image of the training's `docs/index.md`**;
+Orbital serves it itself (`/api/factory/banner/<org>/<repo>`), so private training repos get one too.
+
+Live proof on staging, 2026-12-17 (brief 472): Monitoring Everywhere booked as a factory workshop
+on SRO; the creation log read `tenant.yaml … 4 item(s)` and the launchpad showed the welcome line,
+the training description, Dynatrace Assist + DynaLabs tiles and the "Join your classroom" steps.
+Format and apply rules in full: Orbital `docs/concepts/tenant-manifest.md`.
+
 <div class="grid cards" markdown>
 - [Let's continue:octicons-arrow-right-24:](template.md)
 </div>
