@@ -117,6 +117,10 @@ sync validate --repo enablement-codespaces-template
 
 # Check one training checkout's delivery front matter (exit 1 when invalid)
 sync check-delivery ../enablement-build-your-own-agent
+
+# Brief 466: refuse an invalid .devcontainer/tenant.yaml (what the training needs on its tenant;
+# mirror of Orbital's shared/tenant_manifest.py; no file = valid, Orbital applies nothing)
+sync check-tenant ../enablement-monitoring-everywhere
 ```
 
 ### Migrate repos locally (preview/audit)
