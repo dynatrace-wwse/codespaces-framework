@@ -403,7 +403,16 @@ items:                                  # optional
     type: settings                      # upsert only the declared fields of one settings object
     schemaId: service:davis.copilot.datamining-blocklist
     scope: environment
-    value: {enableCopilot: true, enableAgenticAi: true, piiBlockingEnabled: true}
+    value:                              # the FULL value — see the rule below
+      enableCopilot: true
+      enableAgenticAi: true
+      enableDocumentSuggestion: false
+      enableTenantAwareDataMining: false
+      blocklistEntries: []
+      piiBlockingEnabled: true
+      piiBlockingTypes: {emailAddress: true, phoneNumber: false, ibanBankAccount: false,
+        creditCardNumber: true, ipAddress: true, usBankNumber: false, usSocialSecurityNumber: true,
+        urlQueryParameters: true, canadianSocialInsuranceNumber: true}
   - id: postgres-ext
     type: extension                     # Hub extension, pinned or `latest`
     name: com.dynatrace.extension.postgres
@@ -427,6 +436,13 @@ Extensions are seat-time on purpose: no credential at tenant creation holds
 `extensions:definitions:write`, and none is widened to make it pass — Orbital's creation log says
 `not applied: no credential with extensions:definitions:write` for them, which is expected.
 
+**A `settings` item declares every field of its schema.** A fresh factory tenant has no object
+yet, so Orbital must create it; a create needs every required field, and Orbital's tenant
+credential cannot read the schema to fill the rest in (proven on staging, 2026-12-18). Declaring
+three Assist fields alone was refused with HTTP 400. Copy the PII types from Dynatrace's own
+defaults (as above) unless the training needs otherwise — `piiBlockingEnabled: true` with no types
+blocks nothing.
+
 Add it to a training:
 
 1. Pin the framework to **1.28.0** or newer (`FRAMEWORK_VERSION` in `.devcontainer/util/source_framework.sh`).
@@ -438,7 +454,7 @@ The banner on a factory tenant's launchpad is the **first image of the training'
 Orbital serves it itself (`/api/factory/banner/<org>/<repo>`), so private training repos get one too.
 
 Live proof on staging, 2026-12-17 (brief 472): Monitoring Everywhere booked as a factory workshop
-on SRO; the creation log read `tenant.yaml … 4 item(s)` and the launchpad showed the welcome line,
+on SRO; the creation log read `tenant.yaml … 4 item(s)` and `assist: OK: read back, matches declared`, and the launchpad showed the private repo's banner, the welcome line,
 the training description, Dynatrace Assist + DynaLabs tiles and the "Join your classroom" steps.
 Format and apply rules in full: Orbital `docs/concepts/tenant-manifest.md`.
 
