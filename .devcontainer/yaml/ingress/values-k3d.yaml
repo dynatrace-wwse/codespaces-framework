@@ -3,8 +3,8 @@
 # Replaces the static deploy/static/provider/cloud/deploy.yaml manifest.
 # Chart defaults already match that provider (controller Service type
 # LoadBalancer, which k3d's klipper-lb fronts on the host ports the cluster was
-# created with), so the ONLY deliberate change is disabling the admission
-# webhook below.
+# created with). Deliberate changes, each explained below: no admission webhook,
+# a faster readiness probe, and forwarded headers passed through.
 
 controller:
   # The admission webhook is the single biggest cost of starting this
@@ -34,6 +34,15 @@ controller:
   # instead of being rejected up front.
   admissionWebhooks:
     enabled: false
+
+  # Probe early and often. The chart default (first probe after 10s, then every
+  # 10s) keeps a controller that is already serving out of rotation for 10-20s,
+  # which was most of the start time once the image is cached. Liveness keeps the
+  # chart default, so a slow box is not restarted sooner.
+  readinessProbe:
+    initialDelaySeconds: 1
+    periodSeconds: 2
+    failureThreshold: 3
 
   # Pass the incoming X-Forwarded-Host / -Proto / -Port through instead of
   # overwriting them with this hop's own values (ingress-nginx

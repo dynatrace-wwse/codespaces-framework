@@ -16,6 +16,15 @@ controller:
   admissionWebhooks:
     enabled: false
 
+  # Probe early and often. The chart default (first probe after 10s, then every
+  # 10s) keeps a controller that is already serving out of rotation for 10-20s,
+  # which was most of the start time once the image is cached. Liveness keeps the
+  # chart default, so a slow box is not restarted sooner.
+  readinessProbe:
+    initialDelaySeconds: 1
+    periodSeconds: 2
+    failureThreshold: 3
+
   # provider/kind: containerPort 80/443 published as hostPort on the node.
   hostPort:
     enabled: true

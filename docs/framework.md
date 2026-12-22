@@ -182,6 +182,8 @@ Apps are published through **nginx ingress-nginx** on port 80. Each `registerApp
 
 [sslip.io](https://sslip.io) is a wildcard DNS service that resolves `<anything>.<ip>.sslip.io` directly to `<ip>`. No DNS record management needed.
 
+The controller probes its readiness after 1 s and then every 2 s (chart default: 10 s and 10 s), so with the image cached it is ready about 5 s after the install instead of about 13 s.
+
 On k3d the controller runs with `use-forwarded-headers: "true"` (`.devcontainer/yaml/ingress/values-k3d.yaml`): an incoming `X-Forwarded-Host` / `-Proto` is passed to the app instead of being overwritten with this hop's own values. Orbital routes an app window with `Host` = the sslip host and `X-Forwarded-Host` = the public window host. Dynatrace RUM picks the application host from `X-Forwarded-Host` first, so without this every learner app was detected under the sslip host. Routing still matches on `Host`. A request without `X-Forwarded-Host` is unchanged. Kind (Codespaces) keeps the default.
 
 !!! note "The app's identity moves from the sslip host to the public host (intended)"

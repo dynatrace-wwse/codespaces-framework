@@ -280,6 +280,38 @@ waitForAllReadyPods() {
   fi
 }
 
+waitForRollout() {
+  # Waits until a workload exists AND its rollout is complete, within one budget.
+  # Usage: waitForRollout <namespace> <kind/name> [budget-seconds, default 300]
+  # Returns 1 with the real reason and the time that really passed; never exits.
+  #
+  # Use this instead of `kubectl wait pod --selector=...`: right after an install
+  # the pod object may not exist yet, and `kubectl wait` on a selector that
+  # matches nothing exits at once with "no matching resources found". For the
+  # ingress controller that race was printed as "did not become ready within
+  # 600s" after less than a second, while the controller came up fine.
+  # `kubectl rollout status` alone has the same hole when the workload itself is
+  # created late (by an operator, for example), hence the first loop.
+  local ns="$1" workload="$2" budget="${3:-300}" start=$SECONDS out left
+  until out=$(kubectl -n "$ns" get "$workload" -o name 2>&1); do
+    if (( SECONDS - start >= budget )); then
+      printError "$workload in $ns was not created (gave up after $((SECONDS - start))s, budget ${budget}s): ${out##*$'\n'}"
+      return 1
+    fi
+    sleep 1
+  done
+  left=$(( budget - (SECONDS - start) ))
+  (( left > 0 )) || left=1   # kubectl reads --timeout=0s as "no timeout"
+  if out=$(kubectl -n "$ns" rollout status "$workload" --timeout="${left}s" 2>&1); then
+    printInfo "$workload in $ns is ready after $((SECONDS - start))s"
+    return 0
+  fi
+  printError "$workload in $ns is not ready (gave up after $((SECONDS - start))s, budget ${budget}s): ${out##*$'\n'}"
+  kubectl -n "$ns" get pod -o wide 2>/dev/null
+  kubectl -n "$ns" get events --field-selector type=Warning --sort-by=.lastTimestamp 2>/dev/null | tail -5
+  return 1
+}
+
 printNotReadyPods() {
   # The pods waitForAllReadyPods timed out on, by the SAME test it waits with
   # (READY column not n/n). A Running pod whose readiness probe never passes
@@ -4963,6 +4995,18 @@ computeOrbitalSubdomain() {
   echo "${label:0:63}"
 }
 
+_waitIngressControllerReady() {
+  # The budget (INGRESS_READY_TIMEOUT, seconds) only matters on a cold image pull;
+  # normally this returns within seconds.
+  printInfo "Waiting for ingress controller to be ready (a cold image pull can take a few minutes)..."
+  waitForRollout ingress-nginx deployment/ingress-nginx-controller "${INGRESS_READY_TIMEOUT:-600}" && return 0
+  # Never report success here — pressing on is what turned a slow start into
+  # an unrelated-looking failure several calls later.
+  printError "Apps cannot be exposed — deployApp/registerApp will fail until this is fixed"
+  printError "Inspect with: kubectl describe pod -n ingress-nginx -l app.kubernetes.io/component=controller"
+  return 1
+}
+
 installIngressController() {
   # Installs the nginx ingress controller — the sole app-exposure mechanism.
   #
@@ -4995,6 +5039,9 @@ installIngressController() {
   # Check if already installed
   if kubectl get ns ingress-nginx &>/dev/null && \
      kubectl get pod -n ingress-nginx -l app.kubernetes.io/component=controller --no-headers 2>/dev/null | grep -q "Running"; then
+    # Running is not Ready: after a cluster stop/start the pod is listed as Running
+    # while it still refuses traffic.
+    _waitIngressControllerReady || return 1
     printInfo "Ingress controller already running"
     return 0
   fi
@@ -5026,24 +5073,7 @@ installIngressController() {
     return 1
   fi
 
-  # With the webhook gone this is a single image pull plus the readinessProbe
-  # (10s delay + a probe cycle). The budget stays generous because Codespaces
-  # pull throughput is the remaining variable; a warm cache (Orbital) returns
-  # in seconds, so it costs nothing there.
-  printInfo "Waiting for ingress controller to be ready (a cold image pull can take a few minutes)..."
-  if ! kubectl wait --namespace ingress-nginx \
-       --for=condition=ready pod \
-       --selector=app.kubernetes.io/component=controller \
-       --timeout="${INGRESS_READY_TIMEOUT:-600}s"; then
-    # Never report success here — pressing on is what turned a slow start into
-    # an unrelated-looking failure several calls later.
-    printError "Ingress controller did not become ready within ${INGRESS_READY_TIMEOUT:-600}s"
-    printError "Apps cannot be exposed — deployApp/registerApp will fail until this is fixed"
-    printError "Inspect with: kubectl describe pod -n ingress-nginx -l app.kubernetes.io/component=controller"
-    kubectl get pod -n ingress-nginx -o wide 2>/dev/null
-    return 1
-  fi
-
+  _waitIngressControllerReady || return 1
   printInfo "Ingress controller installed and ready"
 }
 
