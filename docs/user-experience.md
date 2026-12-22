@@ -49,6 +49,12 @@ One of the most efficient ways to interact with your Kubernetes cluster is by us
 For more details, see the [k9s documentation](https://k9scli.io/) or try it out in your Codespace now.
 
 
+### ⌨️ Opening a lab environment in desktop VS Code
+
+In the Enablement App, a keyboard shortcut opens your running environment in the VS Code on your own
+machine: see [Open your environment in desktop VS Code](enablement-app.md#open-your-environment-in-desktop-vs-code).
+
+
 <div class="grid cards" markdown>
 - [Continue to Synchronizer →](synchronizer.md)
 </div>

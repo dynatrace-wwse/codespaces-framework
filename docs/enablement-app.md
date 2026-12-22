@@ -63,6 +63,29 @@ framework already knows which host it is on — `util/variables.sh` sets `INSTAN
 | **Interactive shell** | Orbital PTY bridge (WebSocket) | `${ORBITAL}/shell/<jobId>` |
 | **Progress + telemetry** | Dynatrace state APIs + BizEvents | Cross-tenant training analytics |
 
+### Open your environment in desktop VS Code
+
+While a lab environment is running you can open it in the VS Code installed on **your own machine**.
+Press the shortcut, or click **Open in VS Code** (lab: *Workspace* tab; training editor: top bar).
+Both open the same dialog.
+
+| | Keyboard shortcut |
+|---|---|
+| **Windows / Linux** | ++ctrl+alt+shift+v++ |
+| **Mac** | ++"Control"+option+shift+v++ (`⌃⌥⇧V`). Do **not** press ⌘ |
+
+The shortcut works in every running lab (self-service and workshop, from any tab) and in the
+training editor. If nothing happens, check that:
+
+- **your environment is ready.** The shortcut does nothing before you start one or while it is
+  still provisioning;
+- **the keyboard focus is inside the app.** Click anywhere in the lab page first, then press the keys;
+- **you are not on a GitHub Codespace.** A Codespace has its own VS Code; use **Open Codespace**.
+
+The dialog then guides you: sign in to GitHub with your own account and the one-time code it shows,
+install the **Remote - Tunnels** extension in VS Code if you do not have it, and choose
+**Launch desktop VS Code**. Do not share the code: whoever enters it gets your environment.
+
 ### Diagrams (Mermaid)
 
 A ` ```mermaid ` fence in a training page draws as a diagram in the app (learner view, workshops,
