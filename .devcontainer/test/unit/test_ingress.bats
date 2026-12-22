@@ -494,9 +494,9 @@ setup_ingress_mocks() {
 
   kubectl() {
     case "$1 $2" in
-      "get ns")           return 1 ;;
-      "wait --namespace") return 1 ;;   # controller never becomes ready
-      *)                  return 0 ;;
+      "get ns")         return 1 ;;
+      "-n ingress-nginx") [ "$3" = rollout ] || return 0; echo "error: timed out waiting for the condition"; return 1 ;;
+      *)                return 0 ;;
     esac
   }
   helm() { return 0; }
@@ -505,7 +505,62 @@ setup_ingress_mocks() {
   run installIngressController
   [ "$status" -ne 0 ]
   [[ "$output" != *"Ingress controller installed and ready"* ]]
-  [[ "$output" == *"did not become ready"* ]]
+  # the real reason and the real elapsed time, not just the budget
+  [[ "$output" == *"timed out waiting for the condition"* ]]
+  [[ "$output" =~ gave\ up\ after\ [0-9]+s,\ budget\ 1s ]]
+}
+
+@test "installIngressController: a pod that does not exist yet is not a failure" {
+  # Right after helm returns the Deployment exists but its pod may not. kubectl
+  # wait with a selector then exits 1 at once -- 83 of 83 "not ready within 600s"
+  # errors in the Orbital logs (2026-12-22) were this, none a timeout.
+  source_functions
+  setup_ingress_mocks
+
+  kubectl() {
+    case "$1" in
+      get)     [ "$2" = ns ] && return 1; return 0 ;;
+      wait)    echo "error: no matching resources found" >&2; return 1 ;;
+      *)       return 0 ;;
+    esac
+  }
+  helm() { return 0; }
+  export -f kubectl helm
+
+  run installIngressController
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Ingress controller installed and ready"* ]]
+  [[ "$output" != *"no matching resources"* ]]
+}
+
+@test "installIngressController: an already installed controller must be ready, not just Running" {
+  source_functions
+  setup_ingress_mocks
+  export INGRESS_READY_TIMEOUT=1
+
+  kubectl() {
+    case "$1 $2" in
+      "get pod")        echo "ingress-nginx-controller-x 0/1 Running 1 5m" ;;
+      "-n ingress-nginx") [ "$3" = rollout ] || return 0; echo "error: timed out waiting for the condition"; return 1 ;;
+      *)                return 0 ;;
+    esac
+  }
+  helm() { echo "HELM SHOULD NOT RUN"; }
+  export -f kubectl helm
+
+  run installIngressController
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"HELM SHOULD NOT RUN"* ]]
+  [[ "$output" != *"already running"* ]]
+}
+
+@test "ingress values: both engines probe readiness early" {
+  for e in k3d kind; do
+    run grep -A3 -E '^  readinessProbe:$' "$BATS_TEST_DIRNAME/../../yaml/ingress/values-$e.yaml"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"initialDelaySeconds: 1"* ]]
+    [[ "$output" == *"periodSeconds: 2"* ]]
+  done
 }
 
 @test "installIngressController: returns non-zero when the helm install fails" {

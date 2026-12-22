@@ -661,6 +661,7 @@ deleteKindCluster   # destructive, removes the cluster
 | `waitForAllPods` | `waitForAllPods [namespace]` | Waits until all pods are `Running` or `Completed`; every 2 minutes, and before it fails, prints `printPodsDiagnostics` |
 | `printPodsDiagnostics` | `printPodsDiagnostics [-n namespace]` | Why pods are not running: host disk and memory, node pressure and allocation, each stuck pod's reason and exit code, Warning events. Read-only |
 | `waitForAllReadyPods` | `waitForAllReadyPods [namespace]` | Waits until all pods are fully `Ready` (all containers up) |
+| `waitForRollout` | `waitForRollout <namespace> <kind/name> [budget-seconds]` | Waits until the workload exists **and** its rollout is complete, within one budget (default 300 s). Returns 1 with kubectl's reason and the time that really passed. Use it instead of `kubectl wait pod --selector`, which fails at once when the pod is not created yet |
 | `waitAppCanHandleRequests` | `waitAppCanHandleRequests [port] [retries]` | Polls `http://localhost:<port>` until it returns HTTP 200 |
 
 ```bash
@@ -680,7 +681,7 @@ The framework routes apps via nginx ingress with magic DNS (`sslip.io`), elimina
 
 | Function | Signature | Description |
 |---|---|---|
-| `installIngressController` | `installIngressController` | Installs nginx ingress controller (auto-selects K3d `cloud` or Kind `kind` provider) |
+| `installIngressController` | `installIngressController` | Installs nginx ingress controller (auto-selects K3d `cloud` or Kind `kind` provider); returns 1 if it is not ready within `INGRESS_READY_TIMEOUT` seconds (default 600) |
 | `detectIP` | `detectIP` | Returns the host IP used for DNS subdomains (auto-detects: Codespaces/public/local) |
 | `detectHostname` | `detectHostname` | Returns the machine hostname used as a secondary ingress host |
 | `getAppURL` | `getAppURL <app-name> [port]` | Returns the user-facing URL for an app (Codespaces vs. sslip.io) |
