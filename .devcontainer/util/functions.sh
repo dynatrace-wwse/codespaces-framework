@@ -25,6 +25,28 @@ else
   source "$REPO_PATH/.devcontainer/util/variables.sh"
 fi
 
+# On Orbital the container cannot read its own setup log (the worker streams it to the
+# platform), so verifyContainerCreation had nothing to look at and always said "No errors
+# detected". While the setup script runs, printError therefore also records its message
+# here, and verifyContainerCreation reads it back, also later from a learner's terminal.
+creationErrorLogPath() {
+  printf '%s' "$HOME/.cache/dt-framework/creation-errors.log"
+}
+
+# Usage: startCreationErrorLog <name of the running script>
+# A no-op unless this is Orbital and the script is a post-create script.
+startCreationErrorLog() {
+  [[ "${INSTANTIATION_TYPE:-}" == "orbital" ]] || return 0
+  [[ "${1##*/}" == *post-create.sh ]] || return 0
+  [ -z "${CREATION_ERROR_LOG:-}" ] || return 0   # sourced again by a child script
+  local log; log="$(creationErrorLogPath)"
+  mkdir -p "$(dirname "$log")" 2>/dev/null && : > "$log" 2>/dev/null || return 0
+  export CREATION_ERROR_LOG="$log"
+}
+
+# Orbital setup scripts only: record printError messages for verifyContainerCreation.
+startCreationErrorLog "$0"
+
 # LOAD TEST FUNCTIONS
 if [ -n "$FRAMEWORK_CACHE" ]; then
   source "${FRAMEWORK_CACHE}/.devcontainer/test/test_functions.sh"
@@ -67,6 +89,10 @@ printError() {
     return 0
   fi
   echo -e "${GREEN}[$LOGNAME| ${RED}ERROR${CYAN} |$(timestamp) ${LILA}| ${RESET}$1${LILA}  |"
+  # Set only while an Orbital setup script runs: see startCreationErrorLog.
+  if [ -n "${CREATION_ERROR_LOG:-}" ]; then
+    printf '%s\n' "$1" >> "$CREATION_ERROR_LOG" 2>/dev/null || true
+  fi
 }
 
 detectRunEnvironment(){
@@ -3475,6 +3501,40 @@ deployApplicationMonitoring() {
   deployDynatrace apponly "$@"
 }
 
+waitForCodeModulesReady() {
+  # Wait until the operator can inject the OneAgent into a pod that starts now.
+  #
+  # WHY: the operator's webhook refuses to inject (pod annotation
+  # oneagent.dynatrace.com/reason=DynaKubeStatusNotReady) until the DynaKube STATUS names the
+  # code modules. That can come after the ActiveGate pod is up, so an app restarted right
+  # after the deploy ran without the agent, and stayed that way until it was restarted again.
+  # The condition mirrors the operator's own IsCodeModulesStatusReady(): with a pinned image
+  # it needs status.codeModules.imageID, otherwise a real status.codeModules.version (the
+  # public-registry path writes both at once).
+  #
+  # Usage: waitForCodeModulesReady [timeout seconds, default DT_CODEMODULES_WAIT or 300]
+  local timeout="${1:-${DT_CODEMODULES_WAIT:-300}}" waited=0 dk st image version id
+  dk="$(kubectl get dynakube -n dynatrace --no-headers 2>/dev/null | awk '{print $1}' | head -1)"
+  [ -n "$dk" ] || { printError "No DynaKube found: cannot wait for the OneAgent code modules"; return 1; }
+  printInfo "Waiting until Dynatrace can add the OneAgent to new pods (DynaKube $dk)..."
+  while :; do
+    st="$(kubectl -n dynatrace get dynakube "$dk" -o jsonpath='{.spec.oneAgent.applicationMonitoring.codeModulesImage}{.spec.oneAgent.cloudNativeFullStack.codeModulesImage}|{.status.codeModules.version}|{.status.codeModules.imageID}' 2>/dev/null)"
+    IFS='|' read -r image version id <<< "$st"
+    if [[ -n "$image" ]]; then
+      [[ -n "$id" ]] && break
+    elif [[ -n "$version" && "$version" != "custom-image" ]]; then
+      break
+    fi
+    if (( waited >= timeout )); then
+      printError "Dynatrace is not ready to add the OneAgent after ${timeout}s: apps restarted now are NOT monitored. Check: kubectl -n dynatrace describe dynakube $dk"
+      return 1
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+  printInfo "OneAgent code modules are ready after ${waited}s: apps (re)started from now on are monitored"
+}
+
 deployDynatrace() {
   # Unified Dynatrace deployment function.
   # Usage: deployDynatrace [mode] [DT_ENVIRONMENT DT_OPERATOR_TOKEN DT_INGEST_TOKEN]
@@ -3560,6 +3620,11 @@ deployDynatrace() {
     sleep 10
   else
     waitForAllReadyPods dynatrace
+  fi
+
+  # Loud but not fatal, like the registration below: the rest of the deploy did work.
+  if [[ "$mode" != "k8s-only" ]]; then
+    waitForCodeModulesReady || true
   fi
 
   printInfo "Dynatrace deployed in $mode mode"
@@ -7321,8 +7386,8 @@ verifyContainerCreation(){
       raw_errors=$(docker logs "$containername" 2>&1 | grep -i -E 'error|failed' || true)
     fi
   elif [[ $INSTANTIATION_TYPE == "orbital" ]]; then
-    # Inside Orbital Sysbox; executor streams logs to Redis — no extra collection needed.
-    true
+    # The setup log is on the platform, not in here: read what printError recorded.
+    raw_errors=$(cat "$(creationErrorLogPath)" 2>/dev/null || true)
   else
     printWarn "Unknown instantiation type: $INSTANTIATION_TYPE"
   fi
