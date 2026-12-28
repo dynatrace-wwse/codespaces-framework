@@ -490,6 +490,7 @@ undeploy output lands in the provisioning log through `printInfoSection`.
 |---|---|---|
 | `dynatraceDeployOperator` | `dynatraceDeployOperator [env token ingest]` | Deploys the DT Operator via Helm and creates the credentials secret |
 | `deployDynatrace` | `deployDynatrace [mode] [env token ingest]` | Unified deploy: validates credentials, generates Dynakube, waits for pods. Restarts the token consumers when the tokens changed (see below). No mode = the configured `mode:` (`apponly` by default) |
+| `waitForCodeModulesReady` | `waitForCodeModulesReady [timeout]` | Waits (default 300 s, `DT_CODEMODULES_WAIT`) until the operator can inject the OneAgent into a new pod. `deployDynatrace` calls it (not in `k8s-only`), so an app restarted right after the deploy is monitored |
 | `deployCloudNative` | `deployCloudNative [env token ingest]` | Shortcut for `deployDynatrace cloudnative` |
 | `deployApplicationMonitoring` | `deployApplicationMonitoring [env token ingest]` | Shortcut for `deployDynatrace apponly` |
 | `undeployDynakubes` | `undeployDynakubes` | Deletes all Dynakube CRDs and uninstalls the OneAgent if present |
@@ -910,7 +911,7 @@ CERTMANAGER_EMAIL="myemail@example.com" certmanagerEnable
 | `finalizePostCreation` | Entry point called at the end of `post-create.sh`: runs e2e tests if `CODESPACE_NAME` starts with `dttest-`, otherwise verifies creation and sends telemetry |
 | `postCodespaceTracker` | Sends a DT biz event with codespace creation metrics (repo, duration, errors, type, architecture, `build.purpose`, `orbital.*` tags) |
 | `detectBuildPurpose` | Why the build ran: `test` (`FRAMEWORK_TRACKER_PURPOSE=test`), `ci` (`github-workflow`, Orbital `ORBITAL_JOB_KIND=ci`/`sysbox`) or `learner` (default) |
-| `verifyContainerCreation` | Parses container/codespace logs for errors, populates `ERROR_COUNT` and `CODESPACE_ERRORS` |
+| `verifyContainerCreation` | Parses container/codespace logs for errors (on Orbital: the `printError` messages recorded while `post-create.sh` ran), populates `ERROR_COUNT` and `CODESPACE_ERRORS` |
 | `calculateTime` | Records and exports the codespace creation duration in seconds |
 | `updateEnvVariable` | Updates a variable's value in the count file (handles both bash and zsh indirect expansion) |
 | `deleteCodespace` | Deletes the current codespace via `gh codespace delete` |

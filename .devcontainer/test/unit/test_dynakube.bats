@@ -534,6 +534,7 @@ stub_deploy_pipeline() {
   verifyDynakube() { :; }  # an empty stub file: the check has its own tests (test_verify_dynakube.bats)
   fixSprintActiveGateImage() { :; }
   fixSprintCodeModulesImage() { :; }
+  waitForCodeModulesReady() { echo "WAITED"; }
   waitForPod() { :; }
   waitForAllReadyPods() { :; }
   printInfo() { :; }
@@ -576,6 +577,56 @@ stub_deploy_pipeline() {
 
   result=$(deployDynatrace k8s-only)
   [[ "$result" == *"GEN=k8s-only"* ]]
+}
+
+# ============================================================
+# waitForCodeModulesReady: no app restart before the OneAgent can be injected
+# ============================================================
+
+# kubectl answers "<pinned image>|<version>|<imageID>", empty until poll READY_AT.
+stub_codemodules() {
+  export POLLS="$TEST_DIR/polls"; echo 0 > "$POLLS"
+  kubectl() {
+    case "$*" in
+      *"--no-headers"*) echo "dk-1 url Running 1m" ;;
+      *"codeModules.version"*)
+        local n; n=$(( $(cat "$POLLS") + 1 )); echo "$n" > "$POLLS"
+        if (( n >= READY_AT )); then echo "$READY"; else echo "$NOT_READY"; fi ;;
+    esac
+  }
+  sleep() { :; }
+}
+
+@test "waitForCodeModulesReady: waits until the status names a version" {
+  source_functions; stub_codemodules
+  READY_AT=4 NOT_READY='||' READY='|1.331.0|'
+  run waitForCodeModulesReady 60
+  [ "$status" -eq 0 ]
+  [ "$(cat "$POLLS")" -eq 4 ]
+  [[ "$output" == *"ready after 15s"* ]]
+}
+
+@test "waitForCodeModulesReady: a pinned image needs the imageID, a stale version is not enough" {
+  source_functions; stub_codemodules
+  READY_AT=3 NOT_READY='public.ecr.aws/x:1|1.331.0|' READY='public.ecr.aws/x:1|custom-image|public.ecr.aws/x:1'
+  run waitForCodeModulesReady 60
+  [ "$status" -eq 0 ]
+  [ "$(cat "$POLLS")" -eq 3 ]
+}
+
+@test "waitForCodeModulesReady: never ready -> loud error and non-zero, bounded" {
+  source_functions; stub_codemodules
+  READY_AT=9999 NOT_READY='||' READY='||'
+  run waitForCodeModulesReady 20
+  [ "$status" -eq 1 ]
+  [ "$(cat "$POLLS")" -eq 5 ]
+  [[ "$output" == *"NOT monitored"* ]]
+}
+
+@test "deployDynatrace: waits for the code modules in apponly, not in k8s-only" {
+  source_functions; stub_deploy_pipeline
+  result=$(deployDynatrace apponly);  [[ "$result" == *"WAITED"* ]]
+  result=$(deployDynatrace k8s-only); [[ "$result" != *"WAITED"* ]]
 }
 
 # ============================================================

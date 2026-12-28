@@ -255,6 +255,7 @@ deploy_stubbed() {
   dynakubeTokenFingerprint() { :; }
   fixSprintActiveGateImage() { :; }
   fixSprintCodeModulesImage() { :; }
+  waitForCodeModulesReady() { :; }
   waitForPod() { :; }
   waitForAllReadyPods() { :; }
 }
