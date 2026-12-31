@@ -1,0 +1,29 @@
+name: Audit scan tests
+# The Gen2 scan (audit/phase1-scan.py) runs daily on the Orbital master from this checkout.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'audit/*.py'
+      - '.github/workflows/audit-tests.yaml'
+  push:
+    branches: [main]
+    paths:
+      - 'audit/*.py'
+      - '.github/workflows/audit-tests.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  phase1-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install --quiet pytest==8.3.3 pyyaml==6.0.2
+      - run: python3 -m pytest -q audit/test_phase1_scan.py

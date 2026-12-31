@@ -1,15 +1,31 @@
 #!/usr/bin/env python3
-"""Phase 1: Static analysis — Gen2 vs Gen3 keyword scan across all repo documentation."""
+"""Phase 1: Static analysis — Gen2 vs Gen3 keyword scan across all repo documentation.
 
+Reads the snapshot in audit/data/ (or $AUDIT_DATA_DIR), never GitHub. A repo that is in
+repos.yaml but not in the snapshot is reported as N/A; it does not stop the scan.
+
+    python3 audit/phase1-scan.py [--all] [--output FILE]
+"""
+
+import argparse
 import json
 import os
 import re
 import yaml
 from collections import defaultdict
 
-DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
-REPOS_YAML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "repos.yaml")
-OUTPUT_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "phase1-results.json")
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+# Same overrides as generate-html.py, which reads the phase1.json files written here.
+DATA_DIR = os.environ.get("AUDIT_DATA_DIR", os.path.join(SCRIPT_DIR, "data"))
+REPOS_YAML = os.environ.get("REPOS_YAML", os.path.join(SCRIPT_DIR, "..", "repos.yaml"))
+
+parser = argparse.ArgumentParser(description="Gen2/Gen3 keyword scan of the audit snapshot")
+parser.add_argument("--all", action="store_true",
+                    help="scan every repo in repos.yaml (the default; ops-gen2scan.service passes it)")
+parser.add_argument("--output", default=os.path.join(SCRIPT_DIR, "phase1-results.json"),
+                    help="where to write the full results (default: audit/phase1-results.json)")
+args = parser.parse_args()
+OUTPUT_JSON = args.output
 
 # Load repos
 with open(REPOS_YAML) as f:
@@ -101,6 +117,14 @@ def classify_risk(gen2_count, gen3_count):
     return "RED"
 
 
+def write_phase1(repo, data):
+    """Write data/<repo>/phase1.json, creating the folder for a repo new to the snapshot."""
+    repo_dir = os.path.join(DATA_DIR, repo)
+    os.makedirs(repo_dir, exist_ok=True)
+    with open(os.path.join(repo_dir, "phase1.json"), "w") as f:
+        json.dump(data, f, indent=2)
+
+
 # ── Main scan ──
 
 results = {"repos": {}, "summary": {}}
@@ -137,8 +161,7 @@ for repo in REPOS:
     if not os.path.isdir(docs_dir) or doc_count == 0:
         results["repos"][repo] = repo_result
         # Write per-repo phase1.json
-        with open(os.path.join(DATA_DIR, repo, "phase1.json"), "w") as f:
-            json.dump(repo_result, f, indent=2)
+        write_phase1(repo, repo_result)
         continue
 
     # Scan all .md files
@@ -218,8 +241,7 @@ for repo in REPOS:
         "red_files": repo_result["red_files"],
         "yellow_files": repo_result["yellow_files"],
     }
-    with open(os.path.join(DATA_DIR, repo, "phase1.json"), "w") as f:
-        json.dump(phase1_summary, f, indent=2)
+    write_phase1(repo, phase1_summary)
 
 # ── Summary stats ──
 total_repos = len(REPOS)
@@ -279,5 +301,5 @@ for r in na_repos:
     print(f"    - {r}")
 
 print(f"\n  Full results: {OUTPUT_JSON}")
-print(f"  Per-repo data: audit/data/{{repo}}/phase1.json")
+print(f"  Per-repo data: {DATA_DIR}/{{repo}}/phase1.json")
 print(f"{'='*60}")
