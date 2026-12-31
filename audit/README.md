@@ -8,10 +8,30 @@ configured. It produces the audit table Orbital serves at `GET /audit`.
 |---|---|---|
 | `fetch-data.sh` | Pulls per-repo configuration and metadata from GitHub into `data/`. Carries its own hardcoded repository list. | Yes — run by Orbital's `POST /api/audit/refresh`. |
 | `fetch-docs.sh` | Pulls each repo's `docs/*.md` into `data/`. Reads `repos.yaml`. | Yes |
-| `phase1-scan.py` | Classifies documentation pages by Gen2/Gen3 risk; writes `phase1-results.json`. | Yes |
+| `phase1-scan.py` | Classifies documentation pages by Gen2/Gen3 risk; writes `phase1-results.json`, or the file given with `--output`. | Yes — run daily by Orbital's `ops-gen2scan.timer`. |
 | `generate-html.py` | Renders `master-table.html` from `data/`. | Yes — run by Orbital's `POST /api/audit/refresh`. |
 | `phase1-results.json`, `master-table.html` | Generated output, committed. | Regenerated |
 | `data/` | **Generated snapshot of 27 repositories, committed.** Last refreshed 2026-05-20 (`c218230`). | **No — see below** |
+
+## The daily scan
+
+`ops-gen2scan.service` (Orbital, 06:00 UTC) runs, from the framework checkout:
+
+```bash
+python audit/phase1-scan.py --all --output /home/ops/logs/gen2-scan-latest.json
+```
+
+- It scans the snapshot in `data/`; it does **not** fetch from GitHub. Its results are as old as
+  the snapshot.
+- A repo that is in `repos.yaml` but not in the snapshot gets a new folder with a `phase1.json`
+  that says `"risk": "N/A"`. Until 2026-12-31 the missing folder stopped the whole scan at the
+  first such repo, every day, and `--output` was ignored.
+- `AUDIT_DATA_DIR` and `REPOS_YAML` override the paths, as in `generate-html.py`.
+- It writes `data/<repo>/phase1.json` in place. When a refreshed snapshot is committed, the scan's
+  own untracked files for the same repos block the server checkout's fast-forward; remove them
+  there first.
+
+Tests: `python3 -m pytest audit/test_phase1_scan.py`.
 
 ## About `data/`
 
