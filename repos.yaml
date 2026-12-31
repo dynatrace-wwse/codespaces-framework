@@ -150,16 +150,16 @@ repos:
     is_template: true
     duration: "1h"
 
-  - name: enablement-app-training-template
-    repo: dynatrace-wwse/enablement-app-training-template
+  - name: enablement-how-to-create-trainings
+    repo: dynatrace-wwse/enablement-how-to-create-trainings
     status: active
     maintainer: "@shinojosa"
-    description: "The master workshop on creating Dynatrace trainings: kinds of workshops (single and multi-tenant, shared infrastructure), post-create, dtctl and Monaco, sizing, DQL and shell checks, validations and delivery to any tenant. Also the template to start a new training from."
+    description: "Learn to build a hands-on Dynatrace training and deliver it: shared or separate tenants, personal or shared labs, checks in the shell and in Grail, self-service, workshops, and helping learners. Also the starting point for a new training."
     tags: [devops, orbital]
     title: "How to Create Trainings"
     primary_tag: devops
     is_template: true
-    duration: "2h"
+    duration: "45m"
 
   - name: enablement-kubernetes-opentelemetry-openpipeline
     repo: dynatrace-wwse/enablement-kubernetes-opentelemetry-openpipeline

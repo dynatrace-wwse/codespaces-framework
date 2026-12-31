@@ -79,7 +79,7 @@ private repository.
 | | Repos |
 |---|---|
 | In `data/` but NOT in `repos.yaml` | `demo-agentic-ai-with-nvidia` |
-| In `repos.yaml` but NOT in `data/` | `enablement-app-training-template`, `enablement-bindplane-logs`, `enablement-dtwiz-101`, `enablement-dynatrace-ai-mcp`, `enablement-kubernetes-101` |
+| In `repos.yaml` but NOT in `data/` | `enablement-how-to-create-trainings`, `enablement-bindplane-logs`, `enablement-dtwiz-101`, `enablement-dynatrace-ai-mcp`, `enablement-kubernetes-101` |
 
 Root cause: `fetch-data.sh` hardcodes 27 repositories rather than reading
 `repos.yaml`. `fetch-docs.sh` already reads `repos.yaml` — this inconsistency is

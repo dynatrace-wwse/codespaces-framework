@@ -816,7 +816,7 @@ not export to Dynatrace, or `deployAstroshop`, whose collector ships inside that
 
 ## Lab Step Checks & Solution Helpers
 
-Checks for a lesson's `shell-verification` blocks and helpers for its `LAB_SOLUTION` commands. They used to live in each repo's `my_functions.sh` (enablement-kubernetes-101, enablement-app-training-template); since 1.12.0 every repo gets them from the framework.
+Checks for a lesson's `shell-verification` blocks and helpers for its `LAB_SOLUTION` commands. They used to live in each repo's `my_functions.sh` (enablement-kubernetes-101, enablement-how-to-create-trainings); since 1.12.0 every repo gets them from the framework.
 
 ```yaml
 command: "source .devcontainer/util/source_framework.sh >/dev/null 2>&1 && checkNodeReady"

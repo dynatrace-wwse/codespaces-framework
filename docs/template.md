@@ -5,7 +5,7 @@ The framework ships two official templates. Choose the one that matches your del
 | Template | Delivery mode | Best for |
 |---|---|---|
 | [Codespaces Template](#codespaces-template) | GitHub Codespaces | Labs, workshops, self-paced content delivered via browser Codespace |
-| [App Training Template](#app-training-template) | Orbital + Dynatrace app | Scored, interactive trainings rendered inside the Dynatrace product |
+| [How to Create Trainings](#app-training-template) | Orbital + Dynatrace app | Scored, interactive trainings rendered inside the Dynatrace product |
 
 ---
 
@@ -96,77 +96,29 @@ By following and resolving these TODOs, you can efficiently adapt the template t
 
 ---
 
-## App Training Template {#app-training-template}
+## How to Create Trainings {#app-training-template}
 
-!!! abstract "The [Enablement App Training Template](https://github.com/dynatrace-wwse/enablement-app-training-template)"
-    The [Enablement App Training Template](https://github.com/dynatrace-wwse/enablement-app-training-template) is a trainer-authoring scaffold for building **interactive, scored trainings** that run on the **Orbital Operations server** and render inside the **Dynatrace app**. A trainer who follows the template in order can have a working interactive lesson — shell checks, kubectl, DQL validation, and a scored assessment — within approximately 30 minutes.
+!!! abstract "[How to Create Trainings](https://github.com/dynatrace-wwse/enablement-how-to-create-trainings)"
+    A short training about making trainings for the **Dynatrace Enablement App**. It was called *App Training Template* before. Do it once, then fork it as the start of your own.
 
----
+It covers:
 
-### 🚀 What is the App Training Template?
+- shared or separate tenants, and personal labs or shared infrastructure
+- the parts of a step, and the app's training editor
+- checks in the shell and in Grail, questions and solutions
+- self-service and workshops
+- following learners' progress and helping them in their terminal
+- validating and publishing
 
-This template is designed for content authors who want to deliver training **inside the Dynatrace product itself**, not through a separate browser tab. Learners interact with a live Kubernetes cluster and their Dynatrace tenant, get immediate feedback on every step, and receive a final scored assessment — all within the Dynatrace app.
-
-The template exposes every interactive block type as a live, runnable example:
-
-| Block type | What it does |
-|---|---|
-| `shell-verification` | Runs a shell command in the Orbital container and validates the output |
-| `kubectl` (interactive) | Terminal tab — learner types commands against the live cluster |
-| `kubectl` (non-interactive) | `shell-verification` with jsonpath/grep patterns |
-| `dql-verification` | Runs a DQL query against the learner's Dynatrace tenant |
-| `STEP_SETUP` | Runs framework functions before a page renders (credential loading, DynaKube generation) |
-| `multiple-choice` | Inline knowledge check (no separate file needed) |
-| `boundScenarioId` | Links a full scored assessment from `.assessment/*.json` |
-| Step checks | Framework `checkNodeReady`, `checkOperatorReady`, `checkDynakube`, `checkOneAgentInjected [ns]`, … — see [Functions › Lab Step Checks](functions.md#lab-step-checks-solution-helpers) |
-| Custom functions | `.devcontainer/util/my_functions.sh` — fault injection, scenario setup, repo-specific validation helpers |
-| `hs-video` | Embedded video from the Orbital server |
-| `dt-app` deep links | In-lesson buttons that open Dynatrace apps (Kubernetes, Services, Notebooks, etc.) |
-
----
-
-### 📦 Repository Overview
-
-- **.assessment/**: Scored assessment JSON files (MCQ + DQL questions, points, hints)
-- **.devcontainer/**: devcontainer config, `post-create.sh`, `my_functions.sh`
-- **docs/**: 5-lesson trainer guide + `AUTHORING.md` + `ORBITAL_AND_APP.md` + `REFERENCE_KUBERNETES_101.md`
-- **mkdocs.yaml**: Nav and site config
-- **README.md**: Trainer quickstart
-
----
-
-### 📝 How to Use the Template
-
-1. **Create your training repository**
-	- Click "Use this template" on [the GitHub repo](https://github.com/dynatrace-wwse/enablement-app-training-template)
-	- Name your new repository `enablement-<topic>` in the `dynatrace-wwse` org
-2. **Open in Codespaces and follow the 5-lesson guide**
-	- `00 — Getting Started` → understand Orbital + Dynatrace app architecture
-	- `01 — Lesson Anatomy` → block types, lifecycle, nav registration
-	- `02 — Interactive Building Blocks` → click through every live example
-	- `03 — Example Lesson` → see a complete lesson end-to-end
-	- `04 — Publishing & Validation` → deploy to GitHub Pages, register with Orbital
-3. **Replace example content** with your training topic
-4. **Publish to GitHub Pages** with `deployGhdocs`
-5. **Register with Orbital** — contact the Orbital administrator with your repo URL
-
----
-
-### 🧑‍🏫 Who is this for?
-
-- Solutions Engineers building scored interactive trainings inside the Dynatrace app
-- Content authors who want to use the reference training (`enablement-kubernetes-101`) as a pattern without reverse-engineering it
-- Trainers delivering Orbital-hosted labs with live cluster access and Dynatrace tenant integration
-
----
+The lab is a k3d cluster with one demo app. It installs no Dynatrace components.
 
 ### 📚 Documentation & Resources
 
-- [Template Repository](https://github.com/dynatrace-wwse/enablement-app-training-template)
-- [Trainer Guide (GitHub Pages)](https://dynatrace-wwse.github.io/enablement-app-training-template/)
-- [Authoring Reference](https://dynatrace-wwse.github.io/enablement-app-training-template/AUTHORING/)
-- [Orbital & App Runtime](https://dynatrace-wwse.github.io/enablement-app-training-template/ORBITAL_AND_APP/)
-- [Reference Training (kubernetes-101)](https://github.com/dynatrace-wwse/enablement-kubernetes-101)
+- [The training](https://dynatrace-wwse.github.io/enablement-how-to-create-trainings/)
+- [Interactive blocks](https://dynatrace-wwse.github.io/enablement-how-to-create-trainings/04-interactive-blocks/)
+- [Automate the environment](https://dynatrace-wwse.github.io/enablement-how-to-create-trainings/02-automation/)
+- [How it works: the app, Orbital and the lab](https://dynatrace-wwse.github.io/enablement-how-to-create-trainings/01-how-it-works/)
+- [Reference training (kubernetes-101)](https://github.com/dynatrace-wwse/enablement-kubernetes-101)
 - [Orbital Platform docs](ops-platform.md)
 
 ---
